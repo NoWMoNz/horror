@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>ตู้ไม้สีขาว — เกมสยองสั้น</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:ital,wght@0,300;0,400;0,600;1,300;1,400&family=Taviraj:ital,wght@0,500;0,700;1,400&family=Chakra+Petch:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c"></canvas>
+  <div id="ui">
+    <div id="hud" class="hidden">
+      <div id="role">
+        <div id="roleName"></div>
+        <div id="roleLoc"></div>
+      </div>
+      <div id="right">
+        <div id="clockBox"><span id="clock">07:24</span><span class="unit">น.</span></div>
+        <div id="tl">
+          <div class="labels"><span class="lg">กิ๊ฟ</span><span class="ls">พี่</span></div>
+          <div class="tracks">
+            <div class="track" id="trGift"></div>
+            <div class="track" id="trSenior"></div>
+            <div id="tlNow"></div>
+            <div class="ticks"><i style="left:13.33%">07:30</i><i style="left:53.33%">08:00</i><i style="left:93.33%">08:30</i></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="inv" class="hidden"><svg viewBox="0 0 24 24"><circle cx="7" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 12h11M18 12v4M21 12v3" stroke="currentColor" stroke-width="2" fill="none"/></svg><span>กุญแจตู้ของกิ๊ฟ</span></div>
+    <div id="watch" class="hidden"><svg viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/></svg><span id="watchTxt"></span></div>
+    <div id="caption"></div>
+    <div id="thoughts"></div>
+    <div id="meter" class="hidden"><span id="meterLbl"></span><div class="bar"><i id="meterFill"></i></div></div>
+    <div id="dialog" class="hidden"><div id="dlgName"></div><div id="dlgText"></div><div id="dlgNext">คลิก / Enter</div></div>
+    <div id="prompt" class="hidden"></div>
+    <div id="touch">
+      <button id="bAct" class="tb">กดค้าง</button>
+      <button id="bHand" class="tb hidden">✋ ปิดปาก</button>
+      <button id="bSkip" class="tb hidden">ข้ามด่าน ⏭</button>
+      <div id="dpad" class="hidden">
+        <button class="tb" data-k="ArrowLeft">◀</button>
+        <button class="tb" data-k="ArrowRight">▶</button>
+        <button class="tb" data-k="ArrowDown">ซ่อน</button>
+        <button class="tb" data-k="ArrowUp">ขึ้น</button>
+      </div>
+    </div>
+    <div id="card" class="hidden">
+      <div class="cin">
+        <div id="cKick"></div>
+        <div id="cName"></div>
+        <div id="cTag"></div>
+        <div id="cLoc"></div>
+        <div id="cClock">07:24</div>
+        <div id="cSub"></div>
+      </div>
+    </div>
+    <button id="chapBtn" class="hidden">☰ เลือกบท (Esc)</button>
+    <div id="fade"></div>
+    <div id="chapMenu" class="hidden">
+      <div>
+        <h3>เลือกบท</h3>
+        <p class="sub">เกมหยุดชั่วคราว · เลือกบทเพื่อกระโดดไปเล่นบทนั้น</p>
+        <div class="chlist" id="menuChapters"></div>
+        <div class="row"><button id="resumeBtn">เล่นต่อ (Esc)</button></div>
+      </div>
+    </div>
+    <div id="title">
+      <div class="tin">
+        <div class="tk">เรื่องเล่าจากโรงเรียนประจำ</div>
+        <h1>ตู้ไม้สีขาว</h1>
+        <p class="ts">เกมสยองสั้นราว 8 นาที — สลับเล่นสองบทบนเส้นเวลาเดียวกัน<br>
+          <b class="cg">กิ๊ฟ</b> ผู้ซ่อนอยู่ในตู้ที่ถูกล็อก &nbsp;·&nbsp; <b class="cs">พี่</b> ผู้ถือกุญแจ ที่ต้องแอบอาจารย์เวรขึ้นไปช่วย</p>
+        <button id="startBtn">เริ่มเล่น</button>
+        <div class="chlbl">หรือเลือกเริ่มจากบท</div>
+        <div class="chlist" id="titleChapters"></div>
+        <p class="note">ใส่หูฟัง · ปิดไฟ · มีภาพน่ากลัวและเสียงดังกะทันหัน<br>
+          <kbd>Space</kbd> / คลิกค้าง = ลุกขึ้นมอง &nbsp; <kbd>Enter</kbd> / คลิก = อ่านต่อ</p>
+        <p class="credit">ดัดแปลงจากเรื่องเล่าของสมาชิกพันทิปหมายเลข 3844467 · The House เรื่องที่ 686</p>
+      </div>
+    </div>
+    <div id="end" class="hidden">
+      <div class="ein">
+        <h2>ตู้ไม้สีขาว</h2>
+        <p class="esub">เส้นเวลาของเช้าวันนั้น</p>
+        <div id="endList"></div>
+        <button id="againBtn">เล่นอีกครั้ง</button>
+        <p class="credit">ดัดแปลงจากเรื่องเล่าของสมาชิกพันทิปหมายเลข 3844467 · The House เรื่องที่ 686</p>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="game.js"></script>
+</body>
+</html>
