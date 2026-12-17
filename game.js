@@ -15,8 +15,13 @@ const COARSE = matchMedia('(pointer:coarse)').matches;
 const Q = { tier: (() => { const u = new URLSearchParams(location.search).get('q'); if (u != null) return +u; let t = COARSE ? 2 : 3; try { const v = localStorage.getItem('qtier'); if (v != null) t = Math.min(t, +v); } catch (e) { } return t; })(), dpr: [.7, 1, 1.25, 1.5], ema: 1 / 60, slow: 0 };
 const wrap = $('wrap');
 let K = 1;
+/* safe-area insets (notch, home indicator) read from CSS env() */
+const SAFE = document.createElement('div'); SAFE.id = 'safe'; document.body.appendChild(SAFE);
+function insets() { const c = getComputedStyle(SAFE); return [c.paddingTop, c.paddingRight, c.paddingBottom, c.paddingLeft].map(v => parseFloat(v) || 0); }
 function resize() {
-  const s = Math.min(innerWidth / W, innerHeight / H);
+  const [it, ir, ib, il] = insets(), aw = innerWidth - il - ir, ah = innerHeight - it - ib;
+  const s = Math.min(aw / W, ah / H);
+  wrap.style.marginLeft = (il - ir) / 2 + 'px'; wrap.style.marginTop = (it - ib) / 2 + 'px';
   wrap.style.width = Math.round(W * s) + 'px';
   wrap.style.height = Math.round(H * s) + 'px';
   wrap.style.fontSize = Math.max(16 * s, 9) + 'px';
@@ -24,7 +29,7 @@ function resize() {
   K = s * dpr;
   cvs.width = Math.round(W * K); cvs.height = Math.round(H * K);
 }
-addEventListener('resize', resize); resize();
+addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 350)); resize();
 if (COARSE) document.body.classList.add('touch');
 
 /* ---------------- utils ---------------- */
@@ -269,6 +274,18 @@ function beam(g, pts, x0, y0, x1, y1, c, a0, a1 = 0) {
   g.fillStyle = gr; g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fill();
 }
 
+/* ---------------- platform: iOS home-screen app ---------------- */
+const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const STANDALONE = navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+function unmuteIOS() {
+  const n = 4410, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, t) => [...t].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 44100, true); v.setUint32(28, 88200, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  const el = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' }))); el.loop = true; el.setAttribute('playsinline', ''); el.play().catch(() => { });
+}
+if (IOS && !STANDALONE) $('a2hs').classList.remove('hidden');
+if ('serviceWorker' in navigator && /^https?:/.test(location.protocol) && !new URLSearchParams(location.search).get('bot')) addEventListener('load', () => navigator.serviceWorker.register('sw.js').then(() => { if (new URLSearchParams(location.search).get('swtest')) navigator.serviceWorker.ready.then(() => caches.keys()).then(ks => caches.open(ks[0])).then(c => c.keys()).then(k => console.log('SWCACHE ' + k.length + ' ' + JSON.stringify(insets()) + ' ios=' + IOS)); }).catch(e => console.log('SWERR ' + e)));
+
 /* ---------------- audio ---------------- */
 const AU = {
   ok: false, lv: { hb: 0, hbRate: 70, breath: 0, breathRate: .32, birds: 0, anthem: 0, sob: 0 },
@@ -276,6 +293,8 @@ const AU = {
   init() {
     if (this.ok) return;
     const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
+    /* iOS: play through the silent switch (audio session 'playback'); older iOS needs a looping silent <audio> */
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; else if (IOS) unmuteIOS(); } catch (e) { }
     const a = this.a = new C(); this.ok = true;
     this.master = a.createGain(); this.master.gain.value = .9;
     const comp = a.createDynamicsCompressor(); comp.threshold.value = -16; comp.knee.value = 10; comp.ratio.value = 5;
@@ -2150,6 +2169,8 @@ function setPaused(on) {
 $('chapBtn').addEventListener('click', e => { e.stopPropagation(); setPaused(true); });
 $('resumeBtn').addEventListener('click', () => setPaused(false));
 addEventListener('keydown', e => { if (e.code === 'Escape' && !$('chapBtn').classList.contains('hidden')) setPaused(!G.paused); });
+/* leaving the app (home button, call, lock): pause with the menu up, so nothing plays on unseen */
+document.addEventListener('visibilitychange', () => { if (document.hidden && !$('chapBtn').classList.contains('hidden')) setPaused(true); });
 
 /* ---------------- main loop ---------------- */
 const QS = new URLSearchParams(location.search);
@@ -2238,6 +2259,21 @@ async function shot(name) {
     room: () => { setRole('senior', 'ห้อง 304'); setScene(Room); Room.reset('prologue'); },
     inside0: () => { setRole('gift', 'ในตู้'); setScene(Inside); Inside.reset({ heat: .5 }); },
     inside1: () => { setRole('gift', 'ในตู้'); setScene(Inside); Inside.reset({ heat: .5, door: 1 }); Inside.force = 1; Inside.peek = 1; Object.assign(Inside.gh, { on: true, x: 560, pacing: true }); },
+    icon: () => { showHUD(false); $('vig').style.display = 'none'; FX.grain = .5; setScene({ draw(g, t) {
+      g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+      tex(g, 'paint', 280, 0, 720, 720, { base: '#d6d2c2', sc: 1.4 });
+      stains(g, 280, 0, 720, 720, 12, .8);
+      const x0 = 320, w = 640, n = 3, sl = 120, gp = 72, y0 = 360 - (n * sl + (n - 1) * gp) / 2, gc = y0 + sl + gp / 2;
+      g.fillStyle = '#070505'; g.fillRect(x0 - 10, y0 - 10, w + 20, n * sl + (n - 1) * gp + 20);
+      for (let i = 0; i < n; i++) {
+        const y = y0 + i * (sl + gp);
+        if (i === 0) { g.save(); g.beginPath(); g.rect(x0, y + sl, w, gp); g.clip(); g.drawImage(TEX.face3, 640 - 330, gc - 182, 660, 360); g.restore(); }
+        tex(g, 'paint', x0, y, w, sl, { base: '#c9c4b2', sc: .9, oy: i * 70 });
+        vgrad(g, x0, y, w, sl, [[0, 'rgba(255,255,245,.35)'], [.15, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,.55)']]);
+      }
+      lit(g, 'rgb(26,28,30)', lg => { lamp(lg, 470, 80, 700, '240,242,230', .85); lamp(lg, 640, gc, 330, '255,255,255', 1, .45); });
+      g.save(); g.globalCompositeOperation = 'screen'; [[640 - 330 + 115, gc], [640 - 330 + 536, gc]].forEach(([ex, ey]) => { lamp(g, ex, ey, 18, '255,255,250', .28); lamp(g, ex, ey, 5, '255,255,255', .7); }); g.restore(); SCR.length = 0;
+    } }); },
     neck: () => { showHUD(false); setScene({ draw(g, t) { g.fillStyle = '#5a6068'; g.fillRect(0, 0, W, H); [0, .3, .55, .8, 1].forEach((k, i) => drawGhost(g, 140 + i * 250, 690, .95, { t, tilt: k, shade: 0 })); } }); },
     tilt: () => { setScene(Inside); Inside.reset({ door: 1 }); Inside.force = 1; Inside.peek = 1; Object.assign(Inside.gh, { on: true, x: 640, tilt: .8, s: 1.4, base: 942 }); },
     reveal: () => { setScene(Inside); Inside.reset({ door: 1 }); Inside.force = 1; Inside.peek = 1; Object.assign(Inside.gh, { on: true, x: 600, tilt: 1, s: 1.9, base: 1090, reveal: 1, push: .4 }); },

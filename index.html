@@ -2,7 +2,16 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ตู้ไม้สีขาว">
+<meta name="theme-color" content="#000000">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="assets/icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
 <title>ตู้ไม้สีขาว — เกมสยองสั้น</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -77,10 +86,11 @@
         <p class="ts">เกมสยองสั้นราว 8 นาที — สลับเล่นสองบทบนเส้นเวลาเดียวกัน<br>
           <b class="cg">กิ๊ฟ</b> ผู้ซ่อนอยู่ในตู้ที่ถูกล็อก &nbsp;·&nbsp; <b class="cs">พี่</b> ผู้ถือกุญแจ ที่ต้องแอบอาจารย์เวรขึ้นไปช่วย</p>
         <button id="startBtn">เริ่มเล่น</button>
+        <p id="a2hs" class="hidden">เล่นแบบเต็มจอ: แตะ <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5M5 12v8h14v-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg> แชร์ แล้วเลือก “เพิ่มไปยังหน้าจอโฮม”</p>
         <div class="chlbl">หรือเลือกเริ่มจากบท</div>
         <div class="chlist" id="titleChapters"></div>
         <p class="note">ใส่หูฟัง · ปิดไฟ · มีภาพน่ากลัวและเสียงดังกะทันหัน<br>
-          <kbd>Space</kbd> / คลิกค้าง = ลุกขึ้นมอง &nbsp; <kbd>Enter</kbd> / คลิก = อ่านต่อ</p>
+          <span class="kb"><kbd>Space</kbd> / คลิกค้าง = ลุกขึ้นมอง &nbsp; <kbd>Enter</kbd> / คลิก = อ่านต่อ</span><span class="tc">แตะค้าง = ลุกขึ้นมอง &nbsp;·&nbsp; แตะ = อ่านต่อ</span></p>
         <p class="credit">ดัดแปลงจากเรื่องเล่าของสมาชิกพันทิปหมายเลข 3844467 · The House เรื่องที่ 686</p>
       </div>
     </div>
@@ -95,6 +105,7 @@
     </div>
   </div>
 </div>
+<div id="rotate"><div><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="14" y="6" width="20" height="36" rx="3" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M38 30a14 14 0 0 1-9 11M33 38l-4 3 3 4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg><p>หมุนโทรศัพท์เป็นแนวนอน</p></div></div>
 <script src="sfx.js"></script>
 <script src="game.js"></script>
 </body>
