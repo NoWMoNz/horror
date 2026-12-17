@@ -189,7 +189,35 @@ const AU = {
     const ws = a.createGain(); ws.gain.value = .22; this.muf.connect(ws); ws.connect(this.verb);
     this.white = this.noise(2, false); this.brown = this.noise(5, true);
     this.ambient();
+    this.loadSamples();
   },
+  has(k) { return this.ok && this.buf && this.buf[k]; },
+  play(k, o = {}) {
+    const { vol = 1, bus = 'world', pan = 0, offset = 0, dur = null, rate = 1, verb = 0, t = 0 } = o;
+    const A = this.a, b = this.buf[k], t0 = this.now() + t;
+    const s = A.createBufferSource(); s.buffer = b; s.playbackRate.value = rate;
+    const len = dur != null ? dur : (b.duration - offset) / rate;
+    const g = A.createGain(); g.gain.setValueAtTime(vol, t0); g.gain.setValueAtTime(vol, t0 + Math.max(0, len - .06)); g.gain.linearRampToValueAtTime(0, t0 + len);
+    s.connect(g); g.connect(this.out(this.bus(bus), pan)); this.send(g, verb);
+    s.start(t0, Math.max(0, offset)); s.stop(t0 + len + .05); return s;
+  },
+  loadSamples() {
+    this.buf = {}; const S = window.SFX || {};
+    Object.entries(S).forEach(([k, b64]) => {
+      try {
+        const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        this.a.decodeAudioData(u.buffer, buf => { this.buf[k] = buf; if (k === 'amb') this.startAmb(); }, () => { });
+      } catch (e) { }
+    });
+  },
+  startAmb() {
+    const a = this.a, s = a.createBufferSource(); s.buffer = this.buf.amb; s.loop = true;
+    const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600;
+    this.ambG = a.createGain(); this.ambG.gain.value = (this.droneLv || 0) * 1.5;
+    s.connect(lp); lp.connect(this.ambG); this.ambG.connect(this.dry); s.start(0, R() * 30);
+    this.droneG.gain.setTargetAtTime((this.droneLv || 0) * .35, this.now(), .5);
+  },
+  riser(lead = 2) { if (this.has('riser')) this.play('riser', { offset: Math.max(0, this.buf.riser.duration - lead), vol: 1.3, bus: 'dry', verb: .3 }); },
   noise(sec, brown) {
     const a = this.a, n = a.sampleRate * sec, b = a.createBuffer(2, n, a.sampleRate);
     for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch); let last = 0; for (let i = 0; i < n; i++) { const w = R() * 2 - 1; if (brown) { last = (last + .02 * w) / 1.02; d[i] = last * 3.5; } else d[i] = w; } }
@@ -253,6 +281,7 @@ const AU = {
   },
   set(name, v, tc = .5) {
     if (!this.ok) return;
+    if (name === 'drone') { this.droneLv = v; if (this.ambG) { this.ambG.gain.setTargetAtTime(v * 1.5, this.now(), tc); v *= .35; } }
     const m = { drone: this.droneG, room: this.roomG, tens: this.tensG, fan: this.fanG, pa: this.paG }[name];
     if (m) { m.gain.setTargetAtTime(v, this.now(), tc); if (name === 'pa') this.paOn = v > 0; }
     else this.lv[name] = v;
@@ -278,13 +307,15 @@ const AU = {
     this.osc('triangle', c[0] / 2, { dur: 1.1, vol: .03 * v, a: .05 });
   },
   footHeavy(pan = 0, v = .6) {
+    if (this.has('heels')) { const on = [.94, 2, 2.8, 4.24, 4.94][R() * 5 | 0]; this.play('heels', { offset: on - .03, dur: .42, vol: v * 1.5, pan, rate: .86 + R() * .08, verb: .12 }); this.osc('sine', 90, { f2: 40, dur: .2, vol: v * .45, a: .004, pan }); return; }
     this.nz({ dur: .04, vol: v * .45, type: 'highpass', f: 1800, pan });
     this.osc('sine', 120, { f2: 42, dur: .24, vol: v, a: .004, pan });
     this.nz({ dur: .2, vol: v * .5, type: 'lowpass', f: 320, pan, verb: .15 });
   },
   footSoft(pan = 0, v = .3) { this.nz({ dur: .09, vol: v * .5, type: 'lowpass', f: 900, pan }); this.osc('sine', 130, { f2: 70, dur: .08, vol: v * .4, pan }); },
   creak(dur = 1.8, vol = .4, bus = 'world') {
-    if (!this.ok) return; const A = this.a, t0 = this.now();
+    if (!this.ok) return;
+    if (this.has('creak')) { this.play('creak', { offset: .15, dur: Math.min(dur + .4, 3.4), vol: vol * 2, bus, verb: .25, rate: dur < 1.2 ? 1.15 : .95 }); return; } const A = this.a, t0 = this.now();
     const o = A.createOscillator(); o.type = 'sawtooth';
     const n = 64, curve = new Float32Array(n); let f = 170;
     for (let i = 0; i < n; i++) { f += (R() - .5) * 46; f = clamp(f, 120, 330); curve[i] = f + i * 1.3; }
@@ -299,7 +330,8 @@ const AU = {
   },
   doorClose(soft) { const v = soft ? .3 : .7; this.osc('sine', 72, { f2: 44, dur: .35, vol: v, a: .005 }); this.nz({ dur: .22, vol: v * .5, type: 'lowpass', f: 500, verb: .2 }); this.nz({ t: .1, dur: .03, vol: v * .35, type: 'highpass', f: 2500 }); },
   bell(v = .35) {
-    if (!this.ok) return; const A = this.a, t0 = this.now(), dur = 3.2;
+    if (!this.ok) return;
+    if (this.has('bell')) { this.play('bell', { vol: v * 1.8, verb: .3 }); return; } const A = this.a, t0 = this.now(), dur = 3.2;
     const o = A.createOscillator(); o.type = 'square'; o.frequency.value = 960;
     const o2 = A.createOscillator(); o2.type = 'square'; o2.frequency.value = 1442;
     const am = A.createOscillator(); am.type = 'square'; am.frequency.value = 23; const amg = A.createGain(); amg.gain.value = .5;
@@ -311,13 +343,15 @@ const AU = {
     [o, o2, am].forEach(x => { x.start(t0); x.stop(t0 + dur + .1); });
   },
   bang(v = .7) {
+    if (this.has('bang1') && this.has('bang2')) { const a = R() < .55, h = a ? [0, .5, 1] : [0, .26, .5, .76]; this.play(a ? 'bang1' : 'bang2', { offset: h[R() * h.length | 0], dur: a ? .45 : .25, vol: v * 1.5, bus: 'dry', verb: .2, rate: .8 + R() * .15 }); this.osc('sine', 75, { f2: 38, dur: .4, vol: v * .7, a: .004, bus: 'dry' }); return; }
     this.nz({ dur: .36, vol: v * .9, type: 'lowpass', f: 320, bus: 'dry', verb: .2 });
     this.osc('sine', 88, { f2: 38, dur: .45, vol: v, a: .004, bus: 'dry' });
     this.nz({ dur: .15, vol: v * .45, type: 'bandpass', f: 950, q: 4, bus: 'dry' });
     for (let i = 0; i < 4; i++) this.nz({ t: .03 + i * .035 + R() * .02, dur: .03, vol: v * .16, type: 'bandpass', f: 3200, q: 3, bus: 'dry' });
   },
   scream() {
-    if (!this.ok) return; const A = this.a, t0 = this.now(), dur = 2;
+    if (!this.ok) return;
+    if (this.has('scream')) { this.play('scream', { vol: 1.3, bus: 'dry', verb: .55 }); return; } const A = this.a, t0 = this.now(), dur = 2;
     const out = A.createGain(); out.gain.setValueAtTime(0, t0); out.gain.linearRampToValueAtTime(.55, t0 + .06); out.gain.linearRampToValueAtTime(.42, t0 + 1.3); out.gain.linearRampToValueAtTime(0, t0 + dur);
     out.connect(this.dry); this.send(out, .6);
     const forms = [[950, 6, 1], [2400, 8, .6], [3400, 10, .35]].map(([f, q, v]) => { const b = A.createBiquadFilter(); b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q; const gg = A.createGain(); gg.gain.value = v * 3; b.connect(gg); gg.connect(out); return b; });
@@ -325,12 +359,14 @@ const AU = {
     [1, 1.5].forEach(m => { const o = A.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(760 * m, t0); o.frequency.linearRampToValueAtTime(1080 * m, t0 + .15); o.frequency.linearRampToValueAtTime(880 * m, t0 + dur); vibG.connect(o.frequency); forms.forEach(f => o.connect(f)); o.start(t0); o.stop(t0 + dur + .1); });
     const s = A.createBufferSource(); s.buffer = this.white; const ng = A.createGain(); ng.gain.value = .25; s.connect(ng); forms.forEach(f => ng.connect(f)); s.start(t0); s.stop(t0 + dur);
   },
-  stinger(v = .6) {
+  stinger(v = .6, which = 'sting1') {
+    if (this.has(which)) { this.play(which, { vol: v * 1.25, bus: 'dry', verb: .45 }); this.osc('sine', 55, { f2: 26, dur: 1.8, vol: v * .8, a: .005, bus: 'dry' }); return; }
     [98, 103.8, 207.6, 311, 466, 622, 739].forEach(f => this.osc('sawtooth', f * (1 + (R() - .5) * .012), { dur: 2.8, vol: v * .085, a: .008, bus: 'dry', filt: ['lowpass', 2600], verb: .5 }));
     this.nz({ dur: 1.3, vol: v * .55, type: 'highpass', f: 1400, bus: 'dry', verb: .6 });
     this.osc('sine', 62, { f2: 28, dur: 1.4, vol: v, a: .005, bus: 'dry' });
   },
-  neckCrack() { let t = 0; for (let i = 0; i < 9; i++) { t += .07 + R() * .2; this.nz({ t, dur: .025, vol: .45, type: 'highpass', f: 1600, bus: 'dry' }); this.osc('sine', 320, { t, f2: 110, dur: .05, vol: .12, bus: 'dry' }); } },
+  neckCrack() {
+    if (this.has('bones')) { this.play('bones', { vol: 1.6, bus: 'dry', verb: .15, rate: .9 }); return; } let t = 0; for (let i = 0; i < 9; i++) { t += .07 + R() * .2; this.nz({ t, dur: .025, vol: .45, type: 'highpass', f: 1600, bus: 'dry' }); this.osc('sine', 320, { t, f2: 110, dur: .05, vol: .12, bus: 'dry' }); } },
   gasp() { this.nz({ dur: .5, vol: .45, a: .05, type: 'bandpass', f: 1500, q: 1.2, bus: 'dry' }); this.nz({ dur: .4, vol: .2, a: .05, type: 'bandpass', f: 2700, q: 2, bus: 'dry' }); },
   keyTurn() { [0, .22].forEach((t, i) => { this.nz({ t, dur: .035, vol: .32, type: 'highpass', f: 3000 }); this.osc('square', i ? 1600 : 2300, { t, dur: .03, vol: .05 }); }); },
   cough(pan = 0) { [0, .24].forEach(t => { this.nz({ t, dur: .14, vol: .28, a: .01, type: 'bandpass', f: 430, q: 1.4, pan }); this.osc('sawtooth', 170, { t, dur: .1, vol: .03, pan, filt: ['lowpass', 600] }); }); },
@@ -1421,9 +1457,9 @@ async function giftPart2() {
   await wait(covered ? 1 : .4);
   if (Inside.peek < .8) { prompt(holdTxt('มองต่อ...')); await until(() => Inside.peek > .85); prompt(null); }
   Inside.allow = true; Inside.force = 1;
-  AU.neckCrack();
+  AU.neckCrack(); AU.riser(covered ? 2.05 : 1.35);
   await Promise.all([tween(gh, 'tilt', 1, covered ? 2 : 1.3, easeIO), tween(gh, 's', 1.9, 2, easeIO), tween(gh, 'x', 600, 2), tween(gh, 'base', 1090, 2)]);
-  gh.reveal = 1; AU.stinger(.7); jolt(16, .6, '#d8d0c0');
+  gh.reveal = 1; AU.stinger(.8, 'sting1'); jolt(16, .6, '#d8d0c0');
   tlMark('gift', 'ใบหน้าเละครึ่งซีก แววตาขาวโพลน');
   thought('ใบหน้าเละไปครึ่งซีก แววตาขาวโพลน — มันไม่ใช่คน!', 3, 'scare');
   tween(gh, 'push', 1, 2.4);
@@ -1452,11 +1488,11 @@ async function giftPart2() {
   AU.lv.anthem = 0;
   Inside.allow = true;
   prompt(holdTxt('อยากรู้ว่าเธอออกไปหรือยัง... ค่อยๆ ลุกขึ้นมองอีกครั้ง'));
-  AU.set('drone', .05, .5); AU.lv.hbRate = 120;
+  AU.set('drone', 0, 1.2); AU.set('room', .08, 1); AU.lv.breath = .35; AU.lv.hbRate = 120;
   await until(() => Inside.peek > .72);
   prompt(null);
   Inside.eyes = 1; G.clock = 485;
-  AU.stinger(.9); jolt(20, .7, '#fff');
+  AU.stinger(.95, 'sting2'); jolt(20, .7, '#fff');
   tlMark('gift', 'ดวงตาจ้องกลับเข้ามา · กรี๊ด');
   thought('มีดวงตาคู่หนึ่ง มองลอดกลับเข้ามา!!!', 3, 'scare');
   tween(Inside, 'eyesPush', 1, 2);
@@ -1611,7 +1647,7 @@ async function endingPart() {
   await tween(Room, 'zoom', 1, 4, easeIO);
   await tween(Room, 'eyes', 1, 1.6);
   await wait(1.2);
-  AU.stinger(.6); jolt(10, .5, '#fff');
+  AU.stinger(.8, 'sting1'); jolt(10, .5, '#fff');
   await wait(.15);
   setScene(Black); AU.silence(.05);
   await wait(1.6);
@@ -1720,7 +1756,7 @@ function botStep(dt) {
   if (botT > .4) { botT = 0; input.advance = true; if (G.scene === Room && Room.hot) { const h = Room.hot; input.click = { x: h.x + h.w / 2, y: h.y + h.h / 2 }; } }
   if (G.scene === Stealth) { if (BOTPLAY) stealthBot(); else if (Stealth.t > 3) Stealth.done = true; document.body.dataset.catches = Stealth.catches; }
   if (!$('title').classList.contains('hidden') && TEX.face3) $('startBtn').click();
-  document.body.dataset.clock = fmt(G.clock);
+  document.body.dataset.clock = fmt(G.clock); document.body.dataset.sfx = AU.buf ? Object.keys(AU.buf).join(",") : "none";
 }
 let last = performance.now();
 function frame(now) {
