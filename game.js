@@ -661,6 +661,24 @@ function postFX(g, gpu = false) {
   if (FX.flash > .002) { g.globalAlpha = Math.min(1, FX.flash); g.fillStyle = FX.flashCol; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
   g.restore();
 }
+function filmPx(gr) {
+  FX.expo = damp(FX.expo, R() * .07, 18, 1 / 60);
+  gr.clear();
+  if (R() < .35) DUST.push({ x: R() * W, y: R() * H, r: .6 + R() * 2.2, life: 1 + (R() * 3 | 0), dark: R() < .7, hair: R() < .08, a: R() * 6.28 });
+  DUST.forEach(d => {
+    const c = d.dark ? 0x000000 : 0xebe6d2, a = d.dark ? .55 : .4;
+    if (d.hair) gr.moveTo(d.x, d.y).quadraticCurveTo(d.x + Math.cos(d.a) * 14, d.y + Math.sin(d.a) * 14, d.x + 22, d.y + 9).stroke({ width: .8, color: c, alpha: a });
+    else gr.circle(d.x, d.y, d.r).fill({ color: c, alpha: a });
+    d.life--;
+  });
+  for (let i = DUST.length - 1; i >= 0; i--) if (DUST[i].life <= 0) DUST.splice(i, 1);
+  if (R() < .012) SCR.push({ x: R() * W, v: (R() - .5) * 2, life: 8 + R() * 30, a: .08 + R() * .14 });
+  SCR.forEach(s => { s.x += s.v; s.life--; gr.rect(s.x, 0, 1.2, H).fill({ color: 0xe6e1cd, alpha: s.a * (.6 + R() * .4) }); });
+  for (let i = SCR.length - 1; i >= 0; i--) if (SCR[i].life <= 0) SCR.splice(i, 1);
+  if (FX.flicker > 0) gr.rect(0, 0, W, H).fill({ color: 0x000000, alpha: R() * FX.flicker });
+  if (FX.bars > .5) gr.rect(0, 0, W, FX.bars).rect(0, H - FX.bars, W, FX.bars).fill(0x000000);
+  if (FX.flash > .002) gr.rect(0, 0, W, H).fill({ color: FX.flashCol, alpha: Math.min(1, FX.flash) });
+}
 function jolt(sh, fl = 0, colr = '#fff') { FX.shake = Math.max(FX.shake, sh); FX.glitch = Math.max(FX.glitch, Math.min(1, sh / 14)); if (fl) { FX.flash = fl; FX.flashCol = colr; } }
 
 /* ---------------- GPU film pipeline (PixiJS / WebGL) ----------------
@@ -738,16 +756,37 @@ Object.assign(GL, {
       const blurH = mesh(GLSL_BLUR, { uTexture: rtA.source, b: bu() }, BW, BH), blurV = mesh(GLSL_BLUR, { uTexture: rtB.source, b: bu() }, BW, BH);
       const U = { uTime: { value: 0, type: 'f32' }, uGrain: { value: 1, type: 'f32' }, uBloomAmt: { value: .55, type: 'f32' }, uExpo: { value: 0, type: 'f32' }, uSat: { value: .52, type: 'f32' },
         uHeat: { value: 0, type: 'f32' }, uGlitch: { value: 0, type: 'f32' }, uSeed: { value: 0, type: 'f32' }, uRes: { value: new Float32Array([cvs.width, cvs.height]), type: 'vec2<f32>' } };
-      const fin = mesh(GLSL_FINAL, { uTexture: src, uBloom: rtA.source, u: U }, cvs.width, cvs.height);
-      Object.assign(GL, { r, src, rtA, rtB, bright, blurH, blurV, fin, on: true });
+      const UG = new P.UniformGroup(U);
+      const fin = mesh(GLSL_FINAL, { uTexture: src, uBloom: rtA.source, u: UG }, cvs.width, cvs.height);
+      /* native Pixi scenes render into sceneRT, which then feeds the same bloom + film passes */
+      const sceneRT = P.RenderTexture.create({ width: cvs.width, height: cvs.height });
+      const brightPx = mesh(GLSL_BRIGHT, { uTexture: sceneRT.source }, BW, BH);
+      const finPx = mesh(GLSL_FINAL, { uTexture: sceneRT.source, uBloom: rtA.source, u: UG }, cvs.width, cvs.height);
+      PX.world = new P.Container(); PX.film = new P.Graphics(); PX.root = new P.Container(); PX.root.addChild(PX.world, PX.film);
+      Object.assign(GL, { r, src, rtA, rtB, bright, blurH, blurV, fin, sceneRT, brightPx, finPx, on: true });
       document.body.classList.add('gl');
       glc.addEventListener('webglcontextlost', e => { e.preventDefault(); GL.on = false; document.body.classList.remove('gl'); glc.remove(); console.log('GL lost: back to 2D'); });
     } catch (e) { console.log('GL off: ' + e); GL.on = false; }
   },
-  resize() { GL.r.resize(cvs.width, cvs.height); GL.src.resize(cvs.width, cvs.height, 1); GL.fin.scale.set(cvs.width, cvs.height); GL.fin.shader.resources.u.uniforms.uRes = new Float32Array([cvs.width, cvs.height]); },
+  resize() {
+    GL.r.resize(cvs.width, cvs.height); GL.src.resize(cvs.width, cvs.height, 1); GL.sceneRT.resize(cvs.width, cvs.height, 1);
+    GL.fin.scale.set(cvs.width, cvs.height); GL.finPx.scale.set(cvs.width, cvs.height); GL.fin.shader.resources.u.uniforms.uRes = new Float32Array([cvs.width, cvs.height]);
+    for (const sc of [Inside]) if (sc.px && sc.px.root) sc.px.resize();
+  },
   render() {
-    const { r, src, rtA, rtB, bright, blurH, blurV, fin } = GL, u = fin.shader.resources.u.uniforms;
-    src.update();
+    const { r, src, rtA, rtB, blurH, blurV } = GL, u = GL.fin.shader.resources.u.uniforms;
+    const sc = G.scene && G.scene.px;
+    let bright = GL.bright, fin = GL.fin;
+    if (sc) {
+      if (!sc.root) sc.build();
+      if (PX.world.children[0] !== sc.root) { PX.world.removeChildren(); PX.world.addChild(sc.root); }
+      sc.update(G.time); sc.render(r);
+      const sx = FX.weaveX + (FX.shake > .2 ? (R() - .5) * FX.shake : 0), sy = FX.weaveY + (FX.shake > .2 ? (R() - .5) * FX.shake : 0);
+      PX.world.scale.set(K); PX.world.position.set(sx * K, sy * K); PX.film.scale.set(K);
+      filmPx(PX.film);
+      r.render({ container: PX.root, target: GL.sceneRT });
+      bright = GL.brightPx; fin = GL.finPx;
+    } else src.update();
     const bloom = FX.bloom > 0 && Q.tier >= 1;
     if (bloom) {
       r.render({ container: bright, target: rtA });
@@ -1244,13 +1283,13 @@ function buildOutside() {
   OUT_BG = c;
 }
 /* the wardrobe's inside wood and louvre slats, baked once (no per-frame texture blending) */
-let WOOD_IN = null; const SLATC = [];
+let WOOD_IN = null, WOOD_INC = null; const SLATC = [];
 function bakeInside() {
   const [c, g] = mk(512, 512);
   g.translate(256, 256); g.rotate(Math.PI / 2); g.translate(-256, -256);
   tex(g, 'wood', 0, 0, 512, 512, { base: '#2c2219', ox: 0, oy: 0 });
   g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = 'rgba(8,6,4,.55)'; g.fillRect(0, 0, 512, 512);
-  WOOD_IN = ctx.createPattern(c, 'repeat');
+  WOOD_INC = c; WOOD_IN = ctx.createPattern(c, 'repeat');
   if (WOOD_IN.setTransform && window.DOMMatrix) WOOD_IN.setTransform(new DOMMatrix().scaleSelf(.9, .9));
   for (let i = 0; i <= NGAP; i++) {
     const [sc, sg] = mk(R1.w, SLAT), y = R1.y + i * (SLAT + GAP);
@@ -1414,6 +1453,244 @@ const Inside = {
     this.drops.forEach(d => { g.fillStyle = 'rgba(200,215,230,.08)'; g.beginPath(); g.ellipse(d.x, d.y, d.r, d.r * 1.5, 0, 0, 7); g.fill(); g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(d.x - d.r * .3, d.y - d.r * .6, 1.5, 2); });
     const pv = this.panic;
     if (pv > .3) { g.fillStyle = `rgba(60,0,0,${(pv - .3) * .5 * (.7 + .3 * Math.sin(t * 9))})`; g.fillRect(0, 0, W, H); }
+  }
+};
+
+/* =====================================================================
+   PIXI SCENE GRAPH — a scene with a .px version is built from GPU sprites, meshes and graphics instead of
+   being painted with Canvas 2D every frame. Static art is baked once into textures; only transforms and a few
+   small shapes change per frame. The 2D draw() stays as the fallback when WebGL is off.
+   ===================================================================== */
+const hx = c => (Math.round(c[0]) << 16) | (Math.round(c[1]) << 8) | Math.round(c[2]);
+const colN = (c, sh) => hx([lerp(c[0], NIGHT[0], sh), lerp(c[1], NIGHT[1], sh), lerp(c[2], NIGHT[2], sh)]);
+const rgbN = str => hx(str.split(',').map(Number));
+/* draw fn in local box [x, y, w, h] into a canvas at k× and return a sprite placed back at (x, y) */
+function bakeSprite(x, y, w, h, fn, k = 3) {
+  const [c, g] = mk(Math.ceil(w * k), Math.ceil(h * k)); g.scale(k, k); g.translate(-x, -y); fn(g);
+  const sp = new PIXI.Sprite(PIXI.Texture.from(c)); sp.position.set(x, y); sp.scale.set(1 / k); return sp;
+}
+/* ribbons for hair: n quadratic strands, seg samples each, rebuilt on the GPU buffer in place */
+function strandMesh(n, seg = 7) {
+  const vp = n * seg * 2, verts = new Float32Array(vp * 2), uvs = new Float32Array(vp * 2), idx = new Uint32Array(n * (seg - 1) * 6);
+  let k = 0;
+  for (let i = 0; i < n; i++) for (let j = 0; j < seg - 1; j++) { const a = (i * seg + j) * 2; idx.set([a, a + 1, a + 2, a + 1, a + 3, a + 2], k); k += 6; }
+  const m = new PIXI.MeshSimple({ texture: PIXI.Texture.WHITE, vertices: verts, uvs, indices: idx });
+  m.SEG = seg; m.V = m.geometry.getBuffer('aPosition').data; return m;
+}
+function strand(m, i, x0, y0, cx, cy, x1, y1, w0, w1) {
+  const V = m.V, seg = m.SEG;
+  for (let j = 0; j < seg; j++) {
+    const u = j / (seg - 1), a = (1 - u) * (1 - u), b = 2 * (1 - u) * u, c = u * u;
+    const px = a * x0 + b * cx + c * x1, py = a * y0 + b * cy + c * y1;
+    let tx = 2 * (1 - u) * (cx - x0) + 2 * u * (x1 - cx), ty = 2 * (1 - u) * (cy - y0) + 2 * u * (y1 - cy);
+    const l = Math.hypot(tx, ty) || 1, hw = lerp(w0, w1, u) * .5, nx = -ty / l * hw, ny = tx / l * hw, o = (i * seg + j) * 4;
+    V[o] = px + nx; V[o + 1] = py + ny; V[o + 2] = px - nx; V[o + 3] = py - ny;
+  }
+}
+const PX = { built: {} };
+/* soft round light (same falloff as lamp()) and a radial glow, white, tinted per use */
+function pxLampTex() {
+  if (PX.lampTex) return PX.lampTex;
+  const [c, g] = mk(256, 256), gr = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.35, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+  return PX.lampTex = PIXI.Texture.from(c);
+}
+function pxLamp(parent) { const sp = new PIXI.Sprite(pxLampTex()); sp.anchor.set(.5); sp.blendMode = 'add'; parent.addChild(sp); return sp; }
+/* place a lamp in a light map drawn at 1/LMS scale */
+function setLamp(sp, x, y, r, c, a = 1, sy = 1) { sp.visible = a > .001; sp.position.set(x / LMS, y / LMS); sp.scale.set(r * 2 / 256 / LMS, r * 2 / 256 / LMS * sy); sp.tint = rgbN(c); sp.alpha = a; }
+
+/* ---- the ghost as a rig: baked shirt / face / hair cap, live legs, skirt, arms, bending neck and 64 hair ribbons ---- */
+function buildGhostPx(SH) {
+  const C = PIXI.Container, Gr = PIXI.Graphics;
+  const P = { pale: colN([176, 182, 176], SH), foot: colN([40, 36, 32], SH), SH };
+  P.root = new C(); P.legs = new Gr(); P.skirt = new Gr(); P.torso = new C(); P.arms = new Gr(); P.neck = new Gr(); P.head = new C();
+  P.shirt = bakeSprite(-50, -160, 100, 170, g => {
+    g.fillStyle = col([198, 194, 180], SH);
+    g.beginPath(); g.moveTo(-34, 4); g.lineTo(-42, -118); g.quadraticCurveTo(-46, -150, -20, -154); g.quadraticCurveTo(0, -140, 20, -154); g.quadraticCurveTo(46, -150, 42, -118); g.lineTo(34, 4); g.closePath(); g.fill();
+    g.clip();
+    GH.sp.forEach(p => { const gr = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 1.8); gr.addColorStop(0, `rgba(58,40,26,${p.a * 1.3})`); gr.addColorStop(.5, `rgba(70,52,34,${p.a * .6})`); gr.addColorStop(1, 'rgba(70,52,34,0)'); g.fillStyle = gr; g.fillRect(p.x - p.r * 2, p.y - p.r * 2, p.r * 4, p.r * 4); });
+    const gr = g.createLinearGradient(-46, 0, 46, 0); gr.addColorStop(0, 'rgba(8,10,12,.55)'); gr.addColorStop(.45, 'rgba(8,10,12,0)'); gr.addColorStop(1, 'rgba(8,10,12,.4)'); g.fillStyle = gr; g.fillRect(-50, -160, 100, 170);
+    const vg = g.createLinearGradient(0, -160, 0, 6); vg.addColorStop(0, 'rgba(8,10,12,.25)'); vg.addColorStop(.6, 'rgba(60,48,30,0)'); vg.addColorStop(1, 'rgba(60,48,30,.45)'); g.fillStyle = vg; g.fillRect(-50, -160, 100, 170);
+  });
+  P.headBase = new Gr().ellipse(0, -40, 30, 40).fill(P.pale);
+  P.face = bakeSprite(-40, -90, 80, 107, g => { g.beginPath(); g.ellipse(0, -36, 28, 37, 0, 0, 7); g.clip(); if (TEX.face) g.drawImage(TEX.face, -40, -90, 80, 107); });
+  P.cap = bakeSprite(-34, -84, 68, 84, g => { g.beginPath(); g.ellipse(0, -42, 33, 41, 0, 0, 7); g.clip(); g.fillStyle = '#050505'; g.beginPath(); g.rect(-60, -120, 120, 160); g.ellipse(0, -24, 24, 31, 0, 0, 7); g.fill('evenodd'); });
+  P.hair = strandMesh(64); P.hair.tint = 0x050505;
+  P.head.addChild(P.headBase, P.face, P.cap, P.hair);
+  P.torso.addChild(P.shirt, P.arms, P.neck, P.head);
+  P.root.addChild(P.legs, P.skirt, P.torso);
+  const ng = (a, b) => new PIXI.FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, colorStops: [{ offset: 0, color: a }, { offset: .5, color: 'rgba(30,22,26,0)' }, { offset: 1, color: b }] });
+  P.ngR = ng('rgba(30,22,26,.55)', 'rgba(255,255,250,.12)'); P.ngL = ng('rgba(255,255,250,.12)', 'rgba(30,22,26,.55)');
+  return P;
+}
+function updateGhostPx(P, x, base, s, o) {
+  const t = o.t || 0, tilt = o.tilt || 0, ph = o.phase || 0, pale = P.pale;
+  const bob = -Math.abs(Math.sin(ph)) * 6;
+  P.root.position.set(x, base + bob * s); P.root.scale.set(s); P.root.alpha = o.alpha ?? 1;
+  const sw = Math.sin(ph) * 9;
+  P.legs.clear().moveTo(-12, -130).lineTo(-12 + sw, -10).moveTo(12, -130).lineTo(12 - sw, -10).stroke({ width: 12, color: pale, cap: 'round' })
+    .ellipse(-12 + sw, -6, 11, 6).ellipse(12 - sw, -6, 11, 6).fill(P.foot);
+  const sk = [-30, -276, 30, -276, 44, -128];
+  for (let i = 0; i <= 10; i++) sk.push(44 - i * 8.8, -122 + (i % 2 ? -7 : 3) + Math.sin(t * 2 + i) * 2);
+  P.skirt.clear().poly(sk).fill(0x060606);
+  P.torso.position.set(0, -275); P.torso.rotation = tilt * .05;
+  const asw = Math.sin(ph) * 4, A_ = P.arms.clear();
+  A_.moveTo(-42, -132).quadraticCurveTo(-52, -40, -48 + asw, 92).moveTo(42, -132).quadraticCurveTo(52, -40, 48 - asw, 92).stroke({ width: 10, color: pale, cap: 'round' });
+  for (let i = -2; i <= 2; i++) A_.moveTo(-48 + asw, 90).lineTo(-48 + asw + i * 3, 116 + Math.abs(i) * -3).moveTo(48 - asw, 90).lineTo(48 - asw + i * 3, 116 + Math.abs(i) * -3);
+  A_.stroke({ width: 3, color: pale, cap: 'round' });
+  /* neck twist: shoulders stay square, the neck bends, the head rolls around the top vertebra */
+  const twitch = tilt > .02 ? (Math.sin(t * 53) * .6 + Math.sin(t * 31.7) * .4) * .014 * Math.min(1, tilt * 2) : 0;
+  const A = tilt * 2.25 + twitch, bend = A * .42, nl = 30;
+  const N0y = -148, bx = -Math.sin(bend), by = -Math.cos(bend), px = -by, py = bx;
+  const N1x = bx * nl, N1y = N0y + by * nl, nw0 = 10, nw1 = 7.5 + tilt * 1.5;
+  const N = P.neck.clear(), neckPath = gg => gg.moveTo(-nw0, N0y + 6).quadraticCurveTo(-nw0 + bx * nl * .4, N0y + by * nl * .55, N1x - px * nw1, N1y - py * nw1)
+    .lineTo(N1x + px * nw1, N1y + py * nw1).quadraticCurveTo(nw0 + bx * nl * .4, N0y + by * nl * .55, nw0, N0y + 6).closePath();
+  neckPath(N).fill(pale);
+  if (tilt > .05) {
+    const k = Math.min(1, tilt * 1.3), side = Math.sign(A) || 1;
+    neckPath(N).fill({ fill: side > 0 ? P.ngR : P.ngL, alpha: k });
+    for (let i = 0; i < 4; i++) { const u = .25 + i * .18, cx = lerp(0, N1x, u) - px * nw0 * .55 * side, cy = lerp(N0y, N1y, u) - py * nw0 * .55 * side, r = 4 + i; N.moveTo(cx + r, cy).arc(cx, cy, r, 0, Math.PI * .9).stroke({ width: 1.3, color: 0x140e10, alpha: .55 * k }); }
+    N.moveTo(nw0 * .5 * side, N0y + 4).quadraticCurveTo(px * 3 * side, N0y + by * nl * .5, N1x + px * nw1 * .55 * side, N1y + py * nw1 * .55 * side).stroke({ width: 2.2, color: 0xe6ece2, alpha: .35 * k });
+    N.moveTo(nw0 * .5 * side + 2.5 * side, N0y + 4).quadraticCurveTo(px * 5 * side, N0y + by * nl * .5, N1x + px * nw1 * .85 * side, N1y + py * nw1 * .85 * side).stroke({ width: 1, color: 0x140e10, alpha: .4 * k });
+    N.ellipse(N1x * .6 - px * 3, N0y + by * nl * .6, 5, 3).fill({ color: 0x46283a, alpha: .3 * k });
+  }
+  P.head.position.set(N1x, N1y); P.head.rotation = -A;
+  P.face.alpha = Math.max(o.reveal || 0, clamp((tilt - .5) / .35));
+  /* hair ribbons fall with the lagging gravity angle from the spring in Inside.update */
+  const th = (o.hairTh ?? A) - tilt * .05, gx = -Math.sin(th), gy = Math.cos(th);
+  for (let i = 0; i < 64; i++) {
+    const u = i / 63, an = Math.PI * (1.02 + u * .96), h = GH.st[i % GH.st.length];
+    const nx = Math.cos(an), ny = Math.sin(an), rx = nx * 32, ry = -42 + ny * 40;
+    const len = 104 * h.l + 26, sw2 = Math.sin(t * 1.3 + h.ph) * 2.5, w = 2 + h.w * 1.3;
+    strand(P.hair, i, rx, ry, rx + nx * 15 + gx * 20, ry + ny * 15 + gy * 20, rx + nx * 4 + gx * len + sw2 * gy, ry + ny * 4 + gy * len - sw2 * gx, w * 1.1, w * .8);
+  }
+}
+
+/* ---- the wardrobe POV ---- */
+Inside.px = {
+  build() {
+    const C = PIXI.Container, Gr = PIXI.Graphics, S = PIXI.Sprite, P = this;
+    if (!OUT_BG) buildOutside(); if (!WOOD_IN) bakeInside();
+    /* light map for the room seen through the slats */
+    P.lmRT = PIXI.RenderTexture.create({ width: W / LMS, height: H / LMS });
+    P.lm = new C(); P.amb = new Gr().rect(0, 0, W / LMS, H / LMS).fill(0x2c3238); P.lm.addChild(P.amb);
+    P.lamps = [0, 1, 2, 3].map(() => pxLamp(P.lm));
+    P.beamG = new PIXI.FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, colorStops: [{ offset: 0, color: 'rgba(215,225,215,1)' }, { offset: 1, color: 'rgba(215,225,215,0)' }] });
+    P.beam = new Gr(); P.beam.blendMode = 'add'; P.lm.addChild(P.beam);
+    /* the room (only the slat window region R1 is rendered) */
+    P.outRT = PIXI.RenderTexture.create({ width: R1.w, height: R1.h, resolution: K });
+    P.out = new C(); P.out.position.set(-R1.x, -R1.y);
+    P.bg = new S(PIXI.Texture.from(OUT_BG));
+    P.door = new C();
+    P.doorPanel = bakeSprite(0, 0, 112, H, g => { g.fillStyle = 'rgba(214,220,210,.95)'; g.fillRect(0, 0, 112, H); tex(g, 'concrete', 0, 0, 112, H, { sc: .6, a: .5 }); }, 1);
+    P.doorEdge = new Gr();
+    P.doorGlowG = new PIXI.FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, colorStops: [{ offset: 0, color: 'rgba(160,150,120,1)' }, { offset: 1, color: 'rgba(160,150,120,0)' }] });
+    P.doorGlow = new Gr(); P.doorGlow.blendMode = 'add';
+    P.door.addChild(P.doorPanel, P.doorEdge, P.doorGlow);
+    P.gh = buildGhostPx(.12);
+    P.lit = new S(P.lmRT); P.lit.scale.set(LMS); P.lit.blendMode = 'multiply';
+    P.rev = new C(); P.revBlack = new Gr().rect(0, 0, W, H).fill(0x030303);
+    P.revFace = new S(PIXI.Texture.from(TEX.face)); P.revFace.pivot.set(180, 240);
+    P.revBlob = new Gr().ellipse(0, 0, 230, 170).fill(0x040404);
+    P.revHair = strandMesh(GH.st.length, 6); P.revHair.tint = 0x040404;
+    P.rev.addChild(P.revBlack, P.revFace, P.revBlob, P.revHair);
+    P.eyes = new C(); P.eyesBlack = new Gr().rect(0, 0, W, H).fill(0x060404); P.eyesImg = new S(PIXI.Texture.from(TEX.eyes)); P.eyesImg.anchor.set(.5); P.eyes.addChild(P.eyesBlack, P.eyesImg);
+    P.block = new Gr().rect(0, 0, W, H).fill(0x000000);
+    P.out.addChild(P.bg, P.door, P.gh.root, P.lit, P.rev, P.eyes, P.block);
+    /* the wardrobe interior */
+    P.root = new C();
+    P.box = new C(); P.box.pivot.set(R1.x, R1.y);
+    P.wood = new PIXI.TilingSprite({ texture: PIXI.Texture.from(WOOD_INC), width: R1.w + 5200, height: R1.h + 4200 });
+    P.wood.position.set(R1.x - 2600, R1.y - 1400); P.wood.tileScale.set(.9); P.wood.tilePosition.set((2600 - R1.x) / .9 % 512 * .9, (1400 - R1.y) / .9 % 512 * .9);
+    P.glow = bakeSprite(-256, -256, 512, 512, g => { const gr = g.createRadialGradient(0, 0, 256 * 120 / 1100, 0, 0, 256); gr.addColorStop(0, 'rgba(95,72,50,.32)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(-256, -256, 512, 512); }, 1);
+    P.glow.position.set(640 - 1100, 360 - 1100); P.glow.scale.set(1100 / 256);
+    P.lines = new Gr(); for (let x = -1800; x < 3200; x += 150) P.lines.moveTo(x, -1400).lineTo(x, 4000); P.lines.stroke({ width: 6, color: 0x000000, alpha: .5 });
+    P.lightLine = new Gr().moveTo(1240, -1400).lineTo(1240, 4000).stroke({ width: 3, color: 0xc8bea0 });
+    P.frame = new Gr().rect(R1.x - 22, R1.y - 22, R1.w + 44, R1.h + 44).fill(0x060504);
+    P.view = new S(P.outRT); P.view.position.set(R1.x, R1.y);
+    P.viewDim = new Gr().rect(R1.x, R1.y, R1.w, R1.h).fill({ color: 0x000000, alpha: .18 });
+    P.slats = new C(); for (let i = 0; i <= NGAP; i++) { const sp = new S(PIXI.Texture.from(SLATC[i])); sp.position.set(R1.x, R1.y + i * (SLAT + GAP)); P.slats.addChild(sp); }
+    P.slatHi = new Gr(); for (let i = 0; i <= NGAP; i++) P.slatHi.rect(R1.x, R1.y + i * (SLAT + GAP), R1.w, 2); P.slatHi.fill(0xe6d2aa);
+    P.box.addChild(P.wood, P.glow, P.lines, P.lightLine, P.frame, P.view, P.viewDim, P.slats, P.slatHi);
+    P.shaftG = new PIXI.FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 0, y: 1 }, colorStops: [{ offset: 0, color: 'rgba(210,195,160,1)' }, { offset: 1, color: 'rgba(210,195,160,0)' }] });
+    P.shafts = new Gr(); P.shafts.blendMode = 'add';
+    P.shaftRects = new Gr(); P.shaftRects.blendMode = 'add';
+    P.fg = new Gr();
+    P.root.addChild(P.box, P.shafts, P.shaftRects, P.fg);
+  },
+  resize() { this.outRT.resize(R1.w, R1.h, K); },
+  update(t) {
+    const P = this, I = Inside, gh = I.gh, blk = I.block;
+    /* --- room --- */
+    const d = I.door;
+    P.door.visible = d > .001;
+    if (P.door.visible) {
+      P.doorPanel.scale.set(d, 1); P.doorPanel.alpha = Math.min(1, d * 1.05);
+      P.doorEdge.clear().poly([112 * d, 0, 112 * d + 26 * d, -20, 112 * d + 26 * d, H + 20, 112 * d, H]).fill(0x1c140e);
+      P.doorGlow.clear().poly([0, 0, 130 * d, 0, 600 * d, H, 0, H]).fill({ fill: P.doorGlowG, alpha: .22 * d });
+    }
+    P.gh.root.visible = gh.on;
+    if (gh.on) updateGhostPx(P.gh, gh.x, gh.base, gh.s, { t, phase: gh.ph, tilt: gh.tilt, alpha: gh.alpha, hairTh: gh.hth });
+    setLamp(P.lamps[0], 805, 300, 300, '255,250,236', 1); setLamp(P.lamps[1], 805, 330, 720, '180,190,184', .5); setLamp(P.lamps[2], 760, 700, 380, '255,240,215', .35, .3);
+    setLamp(P.lamps[3], 60, 360, 420, '215,225,215', .6 * d);
+    P.beam.clear(); if (d > .001) P.beam.poly([0, 0, 130 * d / LMS, 0, 640 * d / LMS, H / LMS, 0, H / LMS]).fill({ fill: P.beamG, alpha: .95 * d });
+    P.rev.visible = gh.on && gh.reveal > 0;
+    if (P.rev.visible) {
+      const ra = Math.min(1, gh.reveal * 1.4), z = 1.6 + gh.push * .5, wob = Math.sin(t * 13) * .015 + Math.sin(t * 2.1) * .03;
+      const ang = -2.25 + wob, cx = 640 + Math.sin(t * 31) * 2, cy = 330 + Math.cos(t * 27) * 2;
+      P.rev.alpha = ra;
+      P.revFace.position.set(cx, cy); P.revFace.rotation = ang; P.revFace.scale.set(z);
+      P.revBlob.position.set(cx + 250 * z * Math.sin(ang), cy + 250 * z * -Math.cos(ang)); P.revBlob.rotation = ang; P.revBlob.scale.set(z);
+      GH.st.forEach((h, i) => {
+        const r0 = 200 * z, a0 = ang - Math.PI / 2 + h.x * 1.1, x0 = cx + Math.cos(a0) * r0, y0 = cy + Math.sin(a0) * r0, sw = Math.sin(t * 1.2 + h.ph) * 10;
+        strand(P.revHair, i, x0, y0, x0 + sw, y0 + 160, x0 + sw * 1.5 + h.x * 20, H + 20, h.w * 2.6, h.w * 2.6);
+      });
+    }
+    P.eyes.visible = I.eyes > 0;
+    if (P.eyes.visible) { const z = 1 + I.eyesPush * .25, w = 1150 * z; P.eyes.alpha = I.eyes; P.eyesImg.position.set(640 + Math.sin(t * 23) * 2.5, 330 + Math.cos(t * 19) * 2); P.eyesImg.width = w; P.eyesImg.height = w / 2.5; }
+    P.block.visible = blk > .01; P.block.alpha = blk * .8;
+    /* --- wardrobe --- */
+    const p = ease(I.peek);
+    const bob = Math.sin(t * 1.7) * 3 * (1 - p * .6) + (I.pray > .5 ? Math.sin(t * 30) * 1.2 : 0);
+    const Rx = lerp(R0.x, R1.x, p), Ry = lerp(R0.y, R1.y, p) + bob, sc = lerp(R0.w, R1.w, p) / R1.w;
+    P.box.position.set(Rx, Ry); P.box.scale.set(sc);
+    P.glow.alpha = 1 - blk; P.lightLine.alpha = .12 + .05 * Math.sin(t * .7); P.slatHi.alpha = .18 * (1 - blk);
+    P.shafts.clear(); P.shaftRects.clear();
+    const on = p < .95; P.shafts.visible = P.shaftRects.visible = on;
+    if (on) {
+      const a = .055 * (1 - p) * (1 - blk);
+      GAPS.forEach(r0 => {
+        const y = Ry + (r0.y - R1.y) * sc, h = r0.h * sc, x0 = Rx, w0 = R1.w * sc;
+        P.shafts.poly([x0, y, x0 + w0, y, x0 + w0 + 260, H, x0 - 260, H]).fill({ fill: P.shaftG, alpha: a });
+        P.shaftRects.rect(x0, y, w0, h);
+      });
+      P.shaftRects.fill({ color: 0xdccdaa, alpha: a * 2 });
+    }
+    const F = P.fg.clear(), cy = p * 160, spread = p * 170;
+    CLOTHES.forEach((c, i) => {
+      const left = c.x < 640, x = c.x + (left ? -spread : spread) + Math.sin(t * .6 + i) * c.sw, y = -60 + cy;
+      F.poly([x, y, x + c.w, y, x + c.w + 30, y + c.h, x - 30, y + c.h]).fill(hx([c.c, c.c * .9 | 0, c.c * .85 | 0]));
+      F.moveTo(left ? x + c.w : x, y).lineTo(left ? x + c.w + 30 : x - 30, y + c.h).stroke({ width: 2, color: 0xa08c6e, alpha: .1 * (1 - blk) });
+    });
+    F.rect(0, -20 + cy * .6, W, 40).fill(0x050403);
+    if (I.hand > .01) {
+      const hy = lerp(H + 40, H - 150, ease(I.hand));
+      for (let i = 0; i < 4; i++) { const x = 500 + i * 70, y = hy + Math.abs(i - 1.5) * 20, r = (i - 1.5) * .08, cs = Math.cos(r), sn = Math.sin(r), pt = (u, v) => [x + u * cs - v * sn, y + u * sn + v * cs];
+        F.poly([...pt(-28, 26), ...pt(-28, 214), ...pt(-20, 236), ...pt(0, 240), ...pt(20, 236), ...pt(28, 214), ...pt(28, 26), ...pt(20, 4), ...pt(0, 0), ...pt(-20, 4)]).fill(0x16100d); }
+      for (let i = 0; i < 4; i++) F.rect(482 + i * 70, hy + Math.abs(i - 1.5) * 20 + 6, 36, 3); F.fill({ color: 0x96785f, alpha: .15 });
+    }
+    if (I.pray > .01) {
+      const hy = lerp(H + 60, H - 250, ease(I.pray)), px = 640 + Math.sin(t * 30) * 1.5;
+      F.moveTo(px - 60, hy + 300).quadraticCurveTo(px - 70, hy + 80, px - 8, hy).lineTo(px + 8, hy).quadraticCurveTo(px + 70, hy + 80, px + 60, hy + 300).closePath().fill(0x18110e);
+      F.moveTo(px, hy + 4).lineTo(px, hy + 260).stroke({ width: 3, color: 0xa08264, alpha: .18 });
+    }
+    I.drops.forEach(d0 => { F.ellipse(d0.x, d0.y, d0.r, d0.r * 1.5).fill({ color: 0xc8d7e6, alpha: .08 }); F.rect(d0.x - d0.r * .3, d0.y - d0.r * .6, 1.5, 2).fill({ color: 0xffffff, alpha: .18 }); });
+    if (I.panic > .3) F.rect(0, 0, W, H).fill({ color: 0x3c0000, alpha: (I.panic - .3) * .5 * (.7 + .3 * Math.sin(t * 9)) });
+  },
+  render(r) {
+    r.render({ container: this.lm, target: this.lmRT });
+    r.render({ container: this.out, target: this.outRT });
   }
 };
 
@@ -2440,7 +2717,8 @@ function frame(now) {
   FX.heat = G.scene === Inside ? clamp((Inside.heat - .25) / .7) : 0;
   FX.bars = damp(FX.bars, (G.scene && G.scene.bars) || 0, 2.5, Math.max(dt, 1 / 60));
   FX.weaveX = damp(FX.weaveX, (R() - .5) * 1.6, 6, 1 / 60); FX.weaveY = damp(FX.weaveY, (R() - .5) * 1.2, 6, 1 / 60);
-  if (!BOT || G.frame % 6 === 0) {
+  if ((!BOT || G.frame % 6 === 0) && GL.on && G.scene && G.scene.px) GL.render();
+  else if (!BOT || G.frame % 6 === 0) {
     ctx.setTransform(K, 0, 0, K, 0, 0);
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
     ctx.save();
@@ -2484,6 +2762,7 @@ async function shot(name) {
       g.save(); g.globalCompositeOperation = 'screen'; [[640 - 330 + 115, gc], [640 - 330 + 536, gc]].forEach(([ex, ey]) => { lamp(g, ex, ey, 18, '255,255,250', .28); lamp(g, ex, ey, 5, '255,255,255', .7); }); g.restore(); SCR.length = 0;
     } }); },
     neck: () => { showHUD(false); setScene({ draw(g, t) { g.fillStyle = '#5a6068'; g.fillRect(0, 0, W, H); [0, .3, .55, .8, 1].forEach((k, i) => drawGhost(g, 140 + i * 250, 690, .95, { t, tilt: k, shade: 0 })); } }); },
+    neckpx: () => { showHUD(false); const ks = [0, .3, .55, .8, 1]; setScene({ draw() { }, px: { build() { this.root = new PIXI.Container(); this.root.addChild(new PIXI.Graphics().rect(0, 0, W, H).fill(0x5a6068)); this.rigs = ks.map(() => { const g = buildGhostPx(0); this.root.addChild(g.root); return g; }); }, update(t) { this.rigs.forEach((g, i) => updateGhostPx(g, 140 + i * 250, 690, .95, { t, tilt: ks[i] })); }, render() { }, resize() { } } }); },
     tilt: () => { setScene(Inside); Inside.reset({ door: 1 }); Inside.force = 1; Inside.peek = 1; Object.assign(Inside.gh, { on: true, x: 640, tilt: .8, s: 1.4, base: 942 }); },
     reveal: () => { setScene(Inside); Inside.reset({ door: 1 }); Inside.force = 1; Inside.peek = 1; Object.assign(Inside.gh, { on: true, x: 600, tilt: 1, s: 1.9, base: 1090, reveal: 1, push: .4 }); },
     scare: () => { S.reveal(); hooks.push(() => { FX.glitch = .85; }); },
