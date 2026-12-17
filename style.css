@@ -2,7 +2,8 @@
 html,body{height:100%;background:#000;overflow:hidden;color:#e6e0d4;
   font-family:'Sarabun','Leelawadee UI','Tahoma',sans-serif;-webkit-user-select:none;user-select:none;touch-action:none}
 #wrap{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);overflow:hidden;background:#000;--acc:#e6b46e}
-#c{position:absolute;inset:0;width:100%;height:100%;display:block}
+#c{position:absolute;inset:0;width:100%;height:100%;display:block;filter:saturate(.52) contrast(1.05)}
+#vig{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 72% 72% at 50% 50%,rgba(0,0,0,0) 40%,rgba(0,0,0,.3) 68%,rgba(0,0,0,.92) 100%)}
 #ui{position:absolute;inset:0;pointer-events:none}
 .hidden{opacity:0!important;pointer-events:none!important;visibility:hidden}
 #ui>*{transition:opacity .6s ease,visibility .6s}
@@ -24,7 +25,7 @@ html,body{height:100%;background:#000;overflow:hidden;color:#e6e0d4;
 #trGift .seg{background:#8fd3d1}#trSenior .seg{background:#e6b46e}
 .seg{position:absolute;top:0;bottom:0;border-radius:.3em;opacity:.85}
 .mk{position:absolute;top:50%;width:.55em;height:.55em;margin:-.275em 0 0 -.275em;border-radius:50%;background:#fff;box-shadow:0 0 .4em #f44;border:.1em solid #c22}
-#tlNow{position:absolute;top:-.1em;height:2.1em;width:.12em;background:#fff;box-shadow:0 0 .4em #fff;transition:left .2s linear}
+#tlNow{position:absolute;top:-.1em;height:2.1em;width:.12em;background:#fff;box-shadow:0 0 .4em #fff}
 #tl .ticks{position:absolute;left:0;right:0;bottom:0;height:1em}
 #tl .ticks i{position:absolute;transform:translateX(-50%);font-style:normal;font-size:.58em;opacity:.5;font-family:'Chakra Petch',monospace}
 
@@ -39,9 +40,9 @@ html,body{height:100%;background:#000;overflow:hidden;color:#e6e0d4;
 
 #thoughts{position:absolute;left:10%;right:10%;bottom:21%;display:flex;flex-direction:column;align-items:center;gap:.35em}
 .th{font-style:italic;font-weight:300;font-size:1.32em;text-align:center;color:#ece6da;text-shadow:0 0 .5em #000,0 0 1.2em #000,0 0 2em #000;
-  opacity:0;transform:translateY(.5em);filter:blur(3px);transition:opacity .9s ease,transform .9s ease,filter .9s ease}
-.th.in{opacity:1;transform:none;filter:none}
-.th.out{opacity:0;transform:translateY(-.4em);filter:blur(4px)}
+  opacity:0;transform:translateY(.5em);transition:opacity .9s ease,transform .9s ease}
+.th.in{opacity:1;transform:none}
+.th.out{opacity:0;transform:translateY(-.4em)}
 .th.scare{font-style:normal;font-weight:600;font-size:1.9em;color:#ff4a3a;letter-spacing:.04em;font-family:'Taviraj',serif}
 .th.red{color:#e98b7f}
 .th.story{font-family:'Taviraj',serif;font-style:normal;font-weight:500;font-size:1.65em;line-height:1.6;max-width:30em}
@@ -65,8 +66,8 @@ html,body{height:100%;background:#000;overflow:hidden;color:#e6e0d4;
   background:rgba(0,0,0,.66);border:1px solid color-mix(in srgb,var(--acc) 55%,transparent);font-size:1em;white-space:nowrap;
   box-shadow:0 0 1.5em rgba(0,0,0,.6);animation:pulse 2.2s ease-in-out infinite}
 #prompt.urgent{border-color:#ff5040;color:#ffd6cf;animation:pulseR .5s ease-in-out infinite}
-@keyframes pulse{50%{box-shadow:0 0 1.6em color-mix(in srgb,var(--acc) 30%,transparent)}}
-@keyframes pulseR{50%{box-shadow:0 0 2em rgba(255,50,30,.6);transform:translateX(-50%) scale(1.05)}}
+@keyframes pulse{50%{opacity:.72}}
+@keyframes pulseR{50%{transform:translateX(-50%) scale(1.05);opacity:.85}}
 kbd{font-family:'Chakra Petch',monospace;font-size:.85em;padding:.05em .45em;border-radius:.25em;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.08)}
 
 /* touch */
@@ -110,7 +111,7 @@ body.touch #bAct.hidden{display:none}
 #title h1,#end h2{font-family:'Taviraj',serif;font-weight:700;font-size:5.4em;letter-spacing:.04em;color:#ebe4d6;margin:.15em 0 .25em;
   text-shadow:0 0 .35em rgba(160,20,10,.35);animation:breath 6s ease-in-out infinite}
 #end h2{font-size:3.6em}
-@keyframes breath{50%{text-shadow:0 0 .7em rgba(190,25,12,.55);opacity:.88}}
+@keyframes breath{50%{opacity:.8}}
 .ts{font-size:1.05em;line-height:1.75;opacity:.85}
 .cg{color:#8fd3d1}.cs{color:#e6b46e}
 #startBtn,#againBtn{margin:1.6em 0 1.2em;font-family:'Taviraj',serif;font-size:1.35em;font-weight:500;color:#eee;padding:.5em 2.4em;background:transparent;

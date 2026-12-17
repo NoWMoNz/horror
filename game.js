@@ -9,7 +9,10 @@
    ===================================================================== */
 const W = 1280, H = 720;
 const $ = id => document.getElementById(id);
-const cvs = $('c'), ctx = cvs.getContext('2d');
+const cvs = $('c'), ctx = cvs.getContext('2d', { alpha: false });
+/* quality tiers: 3 desktop · 2 phone default · 1 no bloom · 0 lowest. Drops automatically if frames run slow. */
+const COARSE = matchMedia('(pointer:coarse)').matches;
+const Q = { tier: (() => { const u = new URLSearchParams(location.search).get('q'); if (u != null) return +u; let t = COARSE ? 2 : 3; try { const v = localStorage.getItem('qtier'); if (v != null) t = Math.min(t, +v); } catch (e) { } return t; })(), dpr: [.7, 1, 1.25, 1.5], ema: 1 / 60, slow: 0 };
 const wrap = $('wrap');
 let K = 1;
 function resize() {
@@ -17,12 +20,12 @@ function resize() {
   wrap.style.width = Math.round(W * s) + 'px';
   wrap.style.height = Math.round(H * s) + 'px';
   wrap.style.fontSize = Math.max(16 * s, 9) + 'px';
-  const dpr = Math.min(window.devicePixelRatio || 1, window.LOWQ ? 1 : 1.5);
+  const dpr = Math.min(window.devicePixelRatio || 1, Q.dpr[Q.tier]);
   K = s * dpr;
   cvs.width = Math.round(W * K); cvs.height = Math.round(H * K);
 }
 addEventListener('resize', resize); resize();
-if (matchMedia('(pointer:coarse)').matches) document.body.classList.add('touch');
+if (COARSE) document.body.classList.add('touch');
 
 /* ---------------- utils ---------------- */
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
@@ -174,9 +177,11 @@ const VIG = (() => {
 /* ---------------- surface textures (CC0, Poly Haven) ---------------- */
 const TEXN = ['wall', 'peel', 'wood', 'paint', 'concrete', 'ground', 'tile'];
 function loadTextures() { return Promise.all(TEXN.map(k => loadImg('t_' + k, 'assets/tex/' + k + '.jpg'))); }
+const PATC = new WeakMap();
 function pat(g, k, sc = 1, rot = 0, ox = 0, oy = 0) {
   const im = IMG['t_' + k]; if (!im) return null;
-  const p = g.createPattern(im, 'repeat');
+  let pc = PATC.get(g); if (!pc) PATC.set(g, pc = {});
+  const p = pc[k] || (pc[k] = g.createPattern(im, 'repeat'));
   if (p && p.setTransform && window.DOMMatrix) p.setTransform(new DOMMatrix().translateSelf(ox, oy).rotateSelf(rot).scaleSelf(sc, sc));
   return p;
 }
@@ -550,8 +555,11 @@ let lastClockTxt = '';
 function updateHUD() {
   const t = fmt(G.clock); if (t !== lastClockTxt) { $('clock').textContent = t; lastClockTxt = t; }
   const s = TL.segs[TL.segs.length - 1];
+  const now = pct(G.clock).toFixed(1);
+  if (now === updateHUD.last && s === updateHUD.seg) return;
+  updateHUD.last = now; updateHUD.seg = s;
   if (s) { s.el.style.left = pct(s.from) + '%'; s.el.style.width = Math.max(.6, pct(G.clock) - pct(s.from)) + '%'; }
-  $('tlNow').style.left = pct(G.clock) + '%';
+  $('tlNow').style.left = now + '%';
 }
 
 /* ---------------- role card ---------------- */
@@ -585,32 +593,34 @@ const FX = { shake: 0, flash: 0, flashCol: '#fff', grain: 1, flicker: 0, bloom: 
 const [BL1, bl1] = mk(320, 180), [BL2, bl2] = mk(160, 90), [BL3, bl3] = mk(64, 36);
 const SCR = [], DUST = [];
 function postFX(g) {
-  const cw = cvs.width, ch = cvs.height;
+  const cw = cvs.width, ch = cvs.height, q = Q.tier;
   g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
-  if (FX.bloom > 0 && !window.LOWQ) {
-    bl1.globalCompositeOperation = 'copy'; bl1.drawImage(cvs, 0, 0, 320, 180);
-    bl2.globalCompositeOperation = 'copy'; bl2.drawImage(BL1, 0, 0, 160, 90);
-    bl2.globalCompositeOperation = 'multiply'; bl2.drawImage(BL2, 0, 0); bl2.drawImage(BL2, 0, 0);
-    bl3.globalCompositeOperation = 'copy'; bl3.drawImage(BL2, 0, 0, 64, 36);
-    g.globalCompositeOperation = 'screen';
-    g.globalAlpha = FX.bloom; g.drawImage(BL2, 0, 0, cw, ch);
-    g.globalAlpha = FX.bloom * .9; g.drawImage(BL3, 0, 0, cw, ch);
+  /* bloom: threshold a tiny copy (x^3 via multiply), add a wider blur level, then one upscaled 'screen' pass */
+  if (FX.bloom > 0 && q >= 2) {
+    if (q >= 3 || (G.frame & 1) === 0 || !postFX.ready) {
+      bl1.globalCompositeOperation = 'copy'; bl1.drawImage(cvs, 0, 0, 320, 180);
+      bl2.globalCompositeOperation = 'copy'; bl2.drawImage(BL1, 0, 0, 160, 90);
+      bl2.globalCompositeOperation = 'multiply'; bl2.drawImage(BL2, 0, 0); bl2.drawImage(BL2, 0, 0);
+      bl3.globalCompositeOperation = 'copy'; bl3.drawImage(BL2, 0, 0, 64, 36);
+      bl2.globalCompositeOperation = 'screen'; bl2.globalAlpha = .9; bl2.drawImage(BL3, 0, 0, 160, 90); bl2.globalAlpha = 1;
+      postFX.ready = true;
+    }
+    g.globalCompositeOperation = 'screen'; g.globalAlpha = FX.bloom; g.drawImage(BL2, 0, 0, cw, ch);
   }
-  g.globalAlpha = 1;
-  if (FX.desat > 0) { g.globalCompositeOperation = 'saturation'; g.globalAlpha = FX.desat; g.fillStyle = '#808080'; g.fillRect(0, 0, cw, ch); }
-  if (FX.tint > 0) {
-    g.globalCompositeOperation = 'soft-light'; g.globalAlpha = FX.tint;
-    const gr = g.createLinearGradient(0, 0, 0, ch); gr.addColorStop(0, '#1f5a55'); gr.addColorStop(1, '#2b4a3a');
-    g.fillStyle = gr; g.fillRect(0, 0, cw, ch);
-    g.globalCompositeOperation = 'multiply'; g.globalAlpha = 1; g.fillStyle = 'rgb(232,240,236)'; g.fillRect(0, 0, cw, ch);
-  }
+  /* grade: teal multiply (exposure flicker folded in) + teal lift in the blacks. Desaturation is a CSS filter on the canvas. */
+  FX.expo = damp(FX.expo, R() * .07, 18, 1 / 60);
+  const e = 1 - FX.expo;
+  g.globalAlpha = 1; g.globalCompositeOperation = 'multiply';
+  g.fillStyle = `rgb(${214 * e | 0},${234 * e | 0},${228 * e | 0})`; g.fillRect(0, 0, cw, ch);
+  g.globalCompositeOperation = 'screen'; g.fillStyle = 'rgb(9,17,17)'; g.fillRect(0, 0, cw, ch);
   g.restore();
   g.save();
-  g.globalCompositeOperation = 'overlay'; g.globalAlpha = Math.min(1, FX.grain * .42);
-  const gf = GRAIN[(G.frame >> 1) % 4], ox = (G.frame * 97 % 200) - 100, oy = (G.frame * 61 % 120) - 60;
-  g.drawImage(gf, ox, oy, W + 200, H + 120);
-  g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
-  g.drawImage(VIG, 0, 0, W, H);
+  if (q >= 1) {
+    g.globalCompositeOperation = 'overlay'; g.globalAlpha = Math.min(1, FX.grain * .42);
+    const gf = GRAIN[(G.frame >> 1) % 4], ox = (G.frame * 97 % 200) - 100, oy = (G.frame * 61 % 120) - 60;
+    g.drawImage(gf, ox, oy, W + 200, H + 120);
+    g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+  }
   /* dust & hair on the print */
   if (R() < .35) DUST.push({ x: R() * W, y: R() * H, r: .6 + R() * 2.2, life: 1 + (R() * 3 | 0), dark: R() < .7, hair: R() < .08, a: R() * 6.28 });
   DUST.forEach(d => {
@@ -623,9 +633,6 @@ function postFX(g) {
   if (R() < .012) SCR.push({ x: R() * W, v: (R() - .5) * 2, life: 8 + R() * 30, a: .08 + R() * .14 });
   SCR.forEach(s => { s.x += s.v; s.life--; g.fillStyle = `rgba(230,225,205,${s.a * (.6 + R() * .4)})`; g.fillRect(s.x, 0, 1.2, H); });
   for (let i = SCR.length - 1; i >= 0; i--) if (SCR[i].life <= 0) SCR.splice(i, 1);
-  /* projector exposure breathing */
-  FX.expo = damp(FX.expo, R() * .07, 18, 1 / 60);
-  g.fillStyle = `rgba(0,0,0,${FX.expo})`; g.fillRect(0, 0, W, H);
   if (FX.flicker > 0) { g.fillStyle = `rgba(0,0,0,${R() * FX.flicker})`; g.fillRect(0, 0, W, H); }
   if (FX.bars > .5) { g.fillStyle = '#000'; g.fillRect(0, 0, W, FX.bars); g.fillRect(0, H - FX.bars, W, FX.bars); }
   if (FX.flash > .002) { g.globalAlpha = Math.min(1, FX.flash); g.fillStyle = FX.flashCol; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
@@ -931,7 +938,7 @@ function drawWardrobe(g, x, y, w, h, o = {}) {
     g.fillStyle = col([150, 120, 60], sh); rr(g, lx - 8, ly + 6, 16, 16, 3);
   }
 }
-let ROOM_BG = null, ROOM_FG = null;
+let ROOM_BG = null, ROOM_FG = null, W1C = null;
 /* shared dorm props ------------------------------------------------------- */
 function dormWall(g, y0, dado, y1, seed) {
   tex(g, 'wall', 0, y0, W, dado - y0, { base: '#c9ccb4', sc: .85 });
@@ -1057,7 +1064,10 @@ const Room = {
     for (let i = 0; i < 3; i++) { g.rotate(Math.PI * 2 / 3); g.beginPath(); g.ellipse(0, -15, 7, 15, 0, 0, 7); g.fill(); }
     g.fillStyle = '#4a4740'; g.beginPath(); g.arc(0, 0, 5, 0, 7); g.fill(); g.restore();
     const gf = this.gift;
-    drawWardrobe(g, W1.x, W1.y, W1.w, W1.h, {
+    if (this.w1Open < .001 && !(this.eyes > 0)) {
+      if (!W1C) { const [c, cg] = mk(W1.w + 40, W1.h + 30); cg.translate(20 - W1.x, 20 - W1.y); drawWardrobe(cg, W1.x, W1.y, W1.w, W1.h, {}); W1C = c; }
+      g.drawImage(W1C, W1.x - 20, W1.y - 20);
+    } else drawWardrobe(g, W1.x, W1.y, W1.w, W1.h, {
       open: this.w1Open, eyes: this.eyes, interior: gx => {
         if (!gf) return;
         if (gf.state === 'inside') drawStudent(gx, gf.x, gf.base, gf.s, { shade: .65, messy: true, alpha: gf.a, t });
@@ -1110,6 +1120,23 @@ function buildOutside() {
   g.fillStyle = 'rgba(255,230,190,.1)'; g.fillRect(106, 0, 2, H);
   OUT_BG = c;
 }
+/* the wardrobe's inside wood and louvre slats, baked once (no per-frame texture blending) */
+let WOOD_IN = null; const SLATC = [];
+function bakeInside() {
+  const [c, g] = mk(512, 512);
+  g.translate(256, 256); g.rotate(Math.PI / 2); g.translate(-256, -256);
+  tex(g, 'wood', 0, 0, 512, 512, { base: '#2c2219', ox: 0, oy: 0 });
+  g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = 'rgba(8,6,4,.55)'; g.fillRect(0, 0, 512, 512);
+  WOOD_IN = ctx.createPattern(c, 'repeat');
+  if (WOOD_IN.setTransform && window.DOMMatrix) WOOD_IN.setTransform(new DOMMatrix().scaleSelf(.9, .9));
+  for (let i = 0; i <= NGAP; i++) {
+    const [sc, sg] = mk(R1.w, SLAT), y = R1.y + i * (SLAT + GAP);
+    const gr = sg.createLinearGradient(0, 0, 0, SLAT); gr.addColorStop(0, '#5e4a36'); gr.addColorStop(.12, '#2a1f16'); gr.addColorStop(1, '#0f0b08');
+    sg.fillStyle = gr; sg.fillRect(0, 0, R1.w, SLAT);
+    tex(sg, 'wood', 0, 0, R1.w, SLAT, { sc: .55, a: .85, ox: 0, oy: y * 3.1 - y });
+    SLATC[i] = sc;
+  }
+}
 const CLOTHES = (() => { const r = rng(5), a = []; for (let i = 0; i < 7; i++) { const left = i < 4; a.push({ x: left ? -40 + i * 90 : 1000 + (i - 4) * 110, w: 120 + r() * 60, h: 380 + r() * 220, c: 10 + r() * 12, sw: r() * 6 }); } return a; })();
 const Inside = {
   t: 0, peek: 0, allow: false, force: null, door: 0, heat: 0, hand: 0, pray: 0, eyes: 0, eyesPush: 0, banging: false, bangT: 0, panic: 0, block: 0, stepVol: 1, drops: [],
@@ -1145,6 +1172,12 @@ const Inside = {
     this.drops = this.drops.filter(d => d.y < H + 20);
   },
   drawOutside(g, t) {
+    /* the room is only ever seen through the slat gaps: clip all of its drawing (incl. the light pass) to them */
+    g.save(); g.beginPath(); GAPS.forEach(r => g.rect(r.x - 2, r.y - 2, r.w + 4, r.h + 4)); g.clip();
+    this.drawOutside0(g, t);
+    g.restore();
+  },
+  drawOutside0(g, t) {
     const gh = this.gh;
     g.drawImage(OUT_BG, 0, 0);
     if (this.door > .001) {
@@ -1201,8 +1234,8 @@ const Inside = {
     const Rx = lerp(R0.x, R1.x, p), Ry = lerp(R0.y, R1.y, p) + bob, sc = lerp(R0.w, R1.w, p) / R1.w;
     g.save();
     g.translate(Rx, Ry); g.scale(sc, sc); g.translate(-R1.x, -R1.y);
-    tex(g, 'wood', R1.x - 2600, R1.y - 1400, R1.w + 5200, R1.h + 4200, { base: '#2c2219', sc: .9, rot: 90 });
-    g.fillStyle = 'rgba(8,6,4,.55)'; g.fillRect(R1.x - 2600, R1.y - 1400, R1.w + 5200, R1.h + 4200);
+    if (!WOOD_IN) bakeInside();
+    g.fillStyle = WOOD_IN; g.fillRect(R1.x - 2600, R1.y - 1400, R1.w + 5200, R1.h + 4200);
     let gr = g.createRadialGradient(640, 360, 120, 640, 360, 1100);
     gr.addColorStop(0, `rgba(95,72,50,${.32 * (1 - this.block)})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = gr; g.fillRect(R1.x - 2600, R1.y - 1400, R1.w + 5200, R1.h + 4200);
@@ -1217,10 +1250,7 @@ const Inside = {
     g.restore();
     for (let i = 0; i <= NGAP; i++) {
       const y = R1.y + i * (SLAT + GAP);
-      gr = g.createLinearGradient(0, y, 0, y + SLAT);
-      gr.addColorStop(0, '#5e4a36'); gr.addColorStop(.12, '#2a1f16'); gr.addColorStop(1, '#0f0b08');
-      g.fillStyle = gr; g.fillRect(R1.x, y, R1.w, SLAT);
-      tex(g, 'wood', R1.x, y, R1.w, SLAT, { sc: .55, a: .85, oy: y * 3.1 });
+      g.drawImage(SLATC[i], R1.x, y);
       g.fillStyle = `rgba(230,210,170,${.18 * (1 - this.block)})`; g.fillRect(R1.x, y, R1.w, 2);
     }
     g.restore();
@@ -2050,6 +2080,12 @@ async function endingPart() {
   $('againBtn').onclick = () => location.reload();
 }
 
+/* build the heavy scene backgrounds one per idle slice while the title is up, so chapters start without a hitch */
+function prebuild() {
+  const jobs = [() => !ROOM_BG && buildRoom(), () => !OUT_BG && buildOutside(), () => !WOOD_IN && bakeInside(), () => !FLAG_BG && buildFlag(), () => !ST_BG && buildStealth()];
+  const next = () => { const j = jobs.shift(); if (!j) return; j(); (window.requestIdleCallback || (f => setTimeout(f, 60)))(next, { timeout: 400 }); };
+  setTimeout(next, 300);
+}
 async function main() {
   setScene(TitleScene);
   $('fade').style.opacity = 0;
@@ -2062,6 +2098,7 @@ async function main() {
   if (want > 0) $('startBtn').textContent = `เริ่มเล่น — บทที่ ${want + 1}: ${PARTS[want].name}`;
   await Promise.all([loadImg('g1', 'assets/ghost1.png'), loadImg('g2', 'assets/ghost2.png'), loadImg('g3', 'assets/ghost3.png'), loadTextures()]);
   TEX.face = makeFace(); TEX.eyes = makeEyes(); TEX.eyes3 = makeEyes3(); TEX.face3 = makeFace3();
+  prebuild();
   const start = await started;
   AU.init(); if (AU.a && AU.a.state === 'suspended') AU.a.resume();
   $('title').classList.add('hidden');
@@ -2154,8 +2191,16 @@ function botStep(dt) {
 let last = performance.now();
 const PERF = { ema: 1 / 60, t: 0 };
 function frame(now) {
+  /* 120 Hz screens: render every other refresh (60 fps) to halve GPU work; 60/90 Hz run every refresh */
+  if (!BOT && now - last < 9.5) { requestAnimationFrame(frame); return; }
   const rdt = (now - last) / 1000;
-  if (!BOT && !G.paused && rdt < .5) { PERF.ema = lerp(PERF.ema, rdt, .05); PERF.t += rdt; if (!window.LOWQ && PERF.t > 4 && PERF.ema > .03) { window.LOWQ = true; resize(); } }
+  if (!BOT && !G.paused && rdt < .25 && !document.hidden && !QS.get('q')) {
+    Q.ema = lerp(Q.ema, rdt, .06); PERF.t += rdt;
+    if (PERF.t > 2.5 && Q.ema > 1 / 44 && Q.tier > 0) {
+      Q.slow += rdt;
+      if (Q.slow > 1.5) { Q.tier--; Q.slow = 0; PERF.t = 0; Q.ema = 1 / 60; resize(); try { localStorage.setItem('qtier', Q.tier); } catch (e) { } }
+    } else Q.slow = Math.max(0, Q.slow - rdt * .5);
+  }
   const dt = G.paused ? 0 : Math.min(.05, rdt) * (BOT || 1); last = now; DT = dt; G.time += dt; G.frame++;
   if (G.paused) { input.click = null; input.advance = false; input.pressed = {}; }
   else {
@@ -2210,6 +2255,7 @@ async function shot(name) {
     card: () => { setScene(Black); $('card').classList.remove('hidden'); $('cKick').textContent = 'ขณะเดียวกัน'; $('cName').textContent = 'กิ๊ฟ'; $('cTag').textContent = ROLES.gift.tag; $('cLoc').textContent = 'ในตู้เสื้อผ้า'; $('cClock').textContent = '07:50'; $('cSub').textContent = 'ผ่านไปประมาณ 20 นาทีแล้ว'; $('card').style.setProperty('--acc', ROLES.gift.acc); }
   };
   (S[name] || S.room)();
+  if (QS.get('bench')) setTimeout(() => { const n = 60, t0 = performance.now(); for (let i = 0; i < n; i++) { G.frame++; ctx.setTransform(K, 0, 0, K, 0, 0); G.scene.draw(ctx, G.time); postFX(ctx); } ctx.getImageData(0, 0, 1, 1); document.body.dataset.ms = ((performance.now() - t0) / n).toFixed(2); console.log('BENCH ' + document.body.dataset.ms + ' canvas ' + cvs.width + 'x' + cvs.height); }, 1500);
 }
 const SHOT = QS.get('shot');
 if (SHOT) shot(SHOT); else main();
