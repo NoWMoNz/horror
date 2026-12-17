@@ -1389,17 +1389,18 @@ function drawThaiFlag(g, x, y, w, h, t) {
 }
 const ROWS = (() => { const r = rng(41), rows = []; [[530, .34, 40], [562, .44, 52], [604, .6, 70], [668, .84, 96], [790, 1.32, 0]].forEach(([y, s, sp], ri) => { const xs = []; if (sp) for (let x = 30 + r() * 20; x < 930; x += sp) xs.push(x + r() * 8); else xs.push(160, 450, 820); rows.push({ y, s, xs, sh: .25 + ri * .06 }); }); return rows; })();
 const Flag = {
-  bars: 40, t: 0, look: 0, allow: false, susp: 0, raised: 0, fig: null, scold: 0, teacher: null, watching: false, calm: 0, listen: false,
+  bars: 40, t: 0, look: 0, allow: false, susp: 0, raised: 0, fig: null, scold: 0, teacher: null, watching: false, calm: 0, listen: false, mode: 'look', phone: 0, scoldTxt: null,
   reset(o = {}) {
     if (!FLAG_BG) buildFlag();
-    Object.assign(this, { look: 0, allow: false, susp: 0, scold: 0, raised: 0, calm: 0, listen: false }, o);
+    Object.assign(this, { look: 0, allow: false, susp: 0, scold: 0, raised: 0, calm: 0, listen: false, mode: 'look', phone: 0, scoldTxt: null }, o);
     this.fig = { on: false, x: FIG_PATH.x0, ph: 0, a: 0, door: 0 };
     this.teacher = { x: 1080, dir: -1, mode: 'walk', timer: 4, ph: 0 };
   },
   update(dt) {
     this.t += dt;
     const tgt = this.allow && this.scold <= 0 && input.hold ? 1 : 0;
-    this.look = damp(this.look, tgt, tgt ? 2.6 : 4, dt);
+    if (this.mode === 'phone') { this.phone = damp(this.phone, tgt, tgt ? 6 : 9, dt); this.look = damp(this.look, 0, 4, dt); }
+    else this.look = damp(this.look, tgt, tgt ? 2.6 : 4, dt);
     this.scold -= dt; this.calm -= dt;
     const T = this.teacher; T.timer -= dt;
     if (T.mode === 'walk') {
@@ -1411,11 +1412,11 @@ const Flag = {
     else if (T.mode === 'watch') { if (T.timer <= 0) { T.mode = 'walk'; T.timer = 3.5 + R() * 3; T.dir = R() < .5 ? -1 : 1; } }
     this.watching = T.mode === 'watch';
     if (this.allow) {
-      if (this.watching && this.look > .3) this.susp = clamp(this.susp + dt * 1.1);
+      if (this.watching && (this.mode === 'phone' ? this.phone : this.look) > .3) this.susp = clamp(this.susp + dt * 1.1);
       else this.susp = clamp(this.susp - dt * .25);
       if (this.susp >= 1) {
         this.susp = 0; this.scold = 2.6; AU.alert(); jolt(6);
-        thought('อาจารย์เวร: “เธอ! หันไปมองอะไร ยืนให้ตรง!”', 2.6, 'red');
+        thought(this.scoldTxt || 'อาจารย์เวร: “เธอ! หันไปมองอะไร ยืนให้ตรง!”', 2.6, 'red');
       }
     }
     const f = this.fig;
@@ -1448,6 +1449,65 @@ const Flag = {
     lit(g, 'rgb(128,134,138)', lg => { lamp(lg, 640, -260, 1300, '255,255,248', .75); lamp(lg, 380, 330, 520, '230,228,215', .25); });
   }
 };
+
+/* ---------------- the senior's phone: a chat with Gift, read and answered on the sly ---------------- */
+const CH = {
+  msgs: [], shown: 0, seenT: 0, typing: false, opts: null, sel: null, typed: 0, picked: null, lastUp: -1, lastClock: '', note: '',
+  reset() {
+    Object.assign(this, { msgs: [], shown: 0, seenT: 0, typing: false, opts: null, sel: null, typed: 0, picked: null, lastUp: -1, lastClock: '', note: '' });
+    $('phMsgs').querySelectorAll('.bb:not(#phTyping)').forEach(e => e.remove()); $('phChips').innerHTML = ''; $('phText').textContent = ''; $('phNote').innerHTML = '';
+  },
+  show(on) { $('phone').classList.toggle('hidden', !on); document.body.classList.toggle('phoneMode', on); },
+  buzz() { [0, .42].forEach(t => AU.osc('sawtooth', 120, { t, dur: .3, vol: .07, bus: 'dry', filt: ['lowpass', 260] })); },
+  add(who, text, m = G.clock) { this.msgs.push({ who, text, m }); if (who === 'in') { this.typing = false; this.buzz(); } },
+  bubble(k) {
+    const d = document.createElement('div'); d.className = 'bb ' + k.who;
+    d.innerHTML = '<span></span><i>' + fmt(k.m) + (k.who === 'out' ? ' · ส่งแล้ว' : '') + '</i>'; d.firstChild.textContent = k.text;
+    $('phMsgs').insertBefore(d, $('phTyping')); $('phMsgs').scrollTop = 1e5;
+  },
+  ask(opts) {
+    this.opts = opts; this.sel = null; this.typed = 0; this.picked = null;
+    $('phChips').innerHTML = opts.map((o, i) => '<button class="chip" data-i="' + i + '"><b>' + (i + 1) + '</b>' + o + '</button>').join('');
+    return until(() => this.picked != null).then(() => this.picked);
+  },
+  pick(i) { if (!this.opts || this.picked != null) return; this.sel = i; this.typed = 0; $('phChips').querySelectorAll('.chip').forEach((c, j) => c.classList.toggle('on', j === i)); },
+  read() { return until(() => this.shown >= this.msgs.length); },
+  update(dt) {
+    const up = Flag.phone, el = $('phone');
+    const u = Math.round(up * 200) / 200;
+    if (u !== this.lastUp) { this.lastUp = u; el.style.setProperty('--up', u); }
+    const c = fmt(G.clock); if (c !== this.lastClock) { this.lastClock = c; $('phClock').textContent = c; }
+    if (input.pressed.Digit1) this.pick(0); if (input.pressed.Digit2) this.pick(1);
+    if (up > .8) {
+      this.seenT += dt;
+      while (this.shown < this.msgs.length && (this.msgs[this.shown].who === 'out' || this.seenT > .6)) { if (this.msgs[this.shown].who === 'in') this.seenT = 0; this.bubble(this.msgs[this.shown++]); }
+    } else this.seenT = Math.min(this.seenT, .3);
+    const unread = this.msgs.slice(this.shown).filter(k => k.who === 'in');
+    const note = unread.length ? '<b>กิ๊ฟ</b>' + (unread.length > 1 ? '<em>' + unread.length + '</em>' : '') + '<span></span>' : '';
+    if (note + (unread.length ? unread[unread.length - 1].text : '') !== this.note) {
+      this.note = note + (unread.length ? unread[unread.length - 1].text : '');
+      $('phNote').innerHTML = note; if (unread.length) $('phNote').lastChild.textContent = unread[unread.length - 1].text;
+    }
+    $('phone').classList.toggle('unread', unread.length > 0);
+    const ty = this.typing && this.shown >= this.msgs.length;
+    $('phTyping').classList.toggle('on', ty); $('phStat').textContent = ty ? 'กำลังพิมพ์...' : 'ห้อง 304';
+    if (this.opts && this.sel != null && this.picked == null) {
+      if (up > .85 && input.hold) this.typed += dt * 15;
+      const g = graphemes(this.opts[this.sel]), n = Math.min(g.length, Math.floor(this.typed));
+      $('phText').textContent = g.slice(0, n).join('');
+      if (n >= g.length) {
+        this.picked = this.sel; this.add('out', this.opts[this.sel]); this.opts = null; this.sel = null;
+        $('phChips').innerHTML = ''; $('phText').textContent = '';
+        AU.nz({ dur: .14, vol: .05, type: 'bandpass', f: 2600, f2: 5000, bus: 'dry' });
+      }
+    }
+  }
+};
+$('phone').addEventListener('pointerdown', e => {
+  e.preventDefault(); e.stopPropagation(); setHold('phone', true);
+  const b = e.target.closest('.chip'); if (b) CH.pick(+b.dataset.i);
+});
+['pointerup', 'pointercancel'].forEach(ev => addEventListener(ev, () => setHold('phone', false)));
 
 /* =====================================================================
    SCENE: STEALTH (dorm cross-section)
@@ -1861,6 +1921,7 @@ async function giftPart2() {
   await wait(2); prompt(null);
   clockTo(473, 12);
   await thought('ไม่เจอใครแล้ว... ทำไมยังไม่ออกไป?', 3.4);
+  await thought('ค่อยๆ หยิบมือถือ แอบพิมพ์บอกพี่...', 2.8);
   await wait(1.5);
   await thought('เสียงเดินลงส้นเท้าหนักๆ วนอยู่แถวหน้าตู้...', 3.6);
   await wait(1);
@@ -1944,6 +2005,7 @@ async function giftPart2() {
   AU.lv.hb = .8; AU.lv.hbRate = 150; AU.lv.breath = .8; AU.lv.breathRate = .8;
   await wait(1.2);
   await thought('กรี๊ดสุดเสียง... แต่ไม่มีใครได้ยินเลย', 3);
+  thought('ส่งข้อความหาพี่ไปไม่รู้กี่ข้อความ... ยังไม่มีใครอ่านเลย', 3.2);
   Inside.eyes = 0; Inside.force = null;
   Inside.banging = true; Inside.bangT = .2;
   prompt(holdTxt('พนมมือภาวนา'));
@@ -1967,22 +2029,57 @@ async function seniorPart2() {
     role: 'senior', kick: 'ขณะเดียวกัน', loc: 'ลานเสาธง', sub: 'เคารพธงชาติเสร็จแล้ว — ผอ. กำลังอบรมหน้าเสาธง',
     swap: () => { setScene(Flag); Flag.reset({ raised: 1, calm: 4 }); AU.silence(.05); AU.muffle(18000, .05); AU.set('pa', .34); AU.set('birds', 1); AU.set('room', .04); touchMode('hold'); }
   });
-  await say('มิ้นท์', '(กระซิบ) พี่... จะเกือบชั่วโมงแล้วนะ กิ๊ฟจะหายใจออกไหม');
-  await say('พี่ (คุณ)', '(กระซิบ) เดี๋ยวพี่ลองฟังดู...');
+  await say('มิ้นท์', '(กระซิบ) พี่... จะเกือบชั่วโมงแล้วนะ กิ๊ฟจะไหวไหม ในตู้มันร้อนมากเลย');
+  await say('พี่ (คุณ)', '(กระซิบ) อีกแป๊บเดียว ปล่อยแถวแล้วพี่จะรีบไปเปิดให้');
   hideDialog();
+  CH.reset(); CH.show(true); Flag.mode = 'phone';
+  [['พี่ มีคนเข้ามาในห้อง', 471], ['เดินวนอยู่หน้าตู้ ไม่ยอมออกไปเลย', 472], ['พี่... มันไม่ใช่อาจารย์', 475], ['หน้ามันเละไปครึ่งนึง ตาขาวไปหมด', 475],
+   ['ประตูปิดแล้ว มันออกไปแล้วมั้ง', 478], ['มันยังอยู่!! มันมองเข้ามาในตู้', 485], ['ช่วยด้วย', 486], ['มันทุบตู้ พี่ช่วยหนูด้วย', 486], ['หายใจไม่ออกแล้ว', 488]]
+    .forEach(([t, m]) => CH.msgs.push({ who: 'in', text: t, m }));
+  CH.buzz();
+  await thought('มือถือในกระเป๋ากระโปรงสั่น... สั่นไม่หยุด', 2.8);
+  await thought('ตอนเคารพธงชาติ หยิบขึ้นมาดูไม่ได้เลย — ข้อความจากกิ๊ฟ 9 ข้อความ', 3.4);
   $('watch').classList.remove('hidden');
-  const hk = () => { $('watch').classList.toggle('on', Flag.watching); $('watchTxt').textContent = Flag.watching ? 'อาจารย์เวรกำลังมองมา!' : 'อาจารย์เวรไม่ได้มอง'; meter('อาจารย์เวรสงสัย', Flag.susp); };
+  const hk = () => { $('watch').classList.toggle('on', Flag.watching); $('watchTxt').textContent = Flag.watching ? 'อาจารย์เวรกำลังมองมา!' : 'อาจารย์เวรไม่ได้มอง'; meter('อาจารย์เวรสงสัย', Flag.susp); CH.update(DT); if (G.clock < 500) G.clock += DT / 5; };
   hooks.push(hk);
+  Flag.scoldTxt = 'อาจารย์เวร: “เธอ! เล่นโทรศัพท์ตอนเข้าแถวเหรอ เก็บเดี๋ยวนี้!”';
   Flag.allow = true;
-  prompt(holdTxt('เหลียวมองและเงี่ยหูฟังทางหอพัก'));
-  let acc = 0;
-  await until(() => { if (Flag.look > .8) acc += DT; return acc > 2.8; });
-  AU.set('pa', .12, .6);
+  const isT = document.body.classList.contains('touch');
+  prompt(holdTxt('แอบหยิบมือถือขึ้นมาอ่าน · ซ่อนเมื่ออาจารย์เวรหันมา'));
+  await CH.read();
   prompt(null);
-  await thought('หอพักเงียบสนิท... ไม่มีเสียงอะไรเลย', 3.2);
-  tlMark('senior', 'ไม่มีใครได้ยินเสียงอะไร');
-  await thought('...กิ๊ฟคงหลับไปแล้วมั้ง', 3);
-  Flag.allow = false; AU.set('pa', .34, .6);
+  tlMark('senior', 'แชทจากกิ๊ฟ: “ช่วยด้วย”');
+  await thought('ผู้หญิงที่พี่เห็นเดินเข้าห้อง... ไม่ใช่อาจารย์เวรเหรอ?', 3);
+  const askTxt = (isT ? 'แตะข้อความค้างไว้' : 'กด <kbd>1</kbd>/<kbd>2</kbd> หรือคลิกเลือก แล้วกดค้าง <kbd>Space</kbd>') + ' — แอบพิมพ์ตอบกิ๊ฟ';
+  prompt(askTxt);
+  const r1 = await CH.ask(['นั่นอาจารย์เวรรึเปล่า พี่เห็นเดินเข้าห้องไป', 'ใจเย็นๆ นะ อยู่นิ่งๆ อย่าเพิ่งส่งเสียง']);
+  prompt(holdTxt('รอกิ๊ฟตอบ · ซ่อนเมื่ออาจารย์เวรหันมา'));
+  await wait(1.2); CH.typing = true; await wait(2.6);
+  CH.add('in', r1 === 0 ? 'ไม่ใช่อาจารย์!! ไม่ใช่คนด้วย' : 'หนูนิ่งที่สุดแล้ว มันรู้ว่าหนูอยู่ในนี้');
+  await wait(.8); CH.typing = true; await wait(2);
+  CH.add('in', 'ตอนนี้เงียบไปแล้ว แต่หนูรู้ว่ามันยังอยู่ในห้อง');
+  await CH.read();
+  prompt(askTxt);
+  await CH.ask(['อีกแป๊บเดียวปล่อยแถว พี่จะรีบขึ้นไป', 'ทนอีกนิดนะ พี่จะแอบขึ้นไปเปิดให้']);
+  prompt(holdTxt('รอกิ๊ฟตอบ · ซ่อนเมื่ออาจารย์เวรหันมา'));
+  await wait(1.4); CH.typing = true; await wait(2.2);
+  CH.add('in', 'ค่ะ');
+  await CH.read();
+  CH.typing = true; await wait(2.4); CH.typing = false; await wait(1.6); CH.typing = true; await wait(3);
+  AU.set('pa', .18, 1.5); AU.set('drone', .12, 2);
+  CH.add('in', 'ไม่ต้องรีบนะพี่');
+  await wait(1.1);
+  CH.add('in', 'ตอนนี้กิ๊ฟไม่ได้อยู่คนเดียวแล้ว');
+  await CH.read();
+  prompt(null);
+  AU.set('tens', .03, 1); jolt(2);
+  tlMark('senior', 'ข้อความสุดท้ายจากเครื่องของกิ๊ฟ');
+  await thought('...กิ๊ฟแทนตัวเองว่า “หนู” มาตลอด', 3);
+  await thought('แล้วใครเป็นคนพิมพ์ข้อความนี้...', 3, 'red');
+  Flag.allow = false;
+  await wait(.6);
+  CH.show(false); Flag.mode = 'look'; Flag.scoldTxt = null;
+  AU.set('tens', 0, 3); AU.set('pa', .34, 2);
   hooks.splice(hooks.indexOf(hk), 1); $('watch').classList.add('hidden'); meter(null);
   thought('ผอ. อบรมยาวเหยียด... เวลาผ่านไปช้าเหลือเกิน', 4.5);
   await clockTo(505, 5.5);
@@ -2070,6 +2167,7 @@ async function endingPart() {
     'ที่ชั้นล่าง กิ๊ฟเริ่มเล่าทุกอย่างให้พวกเราฟัง...',
     'เสียงเดินลงส้นเท้าหนักๆ — ผู้หญิงผมยาวปิดหน้า — ใบหน้าเละครึ่งซีก แววตาขาวโพลน',
     'และดวงตาคู่นั้น... ที่มองลอดกลับเข้ามาในตู้',
+    'ส่วนข้อความสองข้อความสุดท้าย...<br>กิ๊ฟยืนยันว่า เธอไม่ได้เป็นคนพิมพ์',
     'กิ๊ฟบอกว่า ช่วงเวลานั้นมันผ่านไปช้ามาก<br>และคงจะจำไปจนวันตาย',
     'หลังจากนั้นไม่นาน กิ๊ฟก็ย้ายโรงเรียนไปเลย...'
   ];
@@ -2135,7 +2233,7 @@ const PARTS = [
   { id: 'gift1', name: 'มืดและอบ', role: 'gift', time: 450, fn: giftPart1 },
   { id: 'senior1', name: 'หน้าเสาธง', role: 'senior', time: 465, fn: seniorPart1 },
   { id: 'gift2', name: 'เสียงเดิน · ดวงตา', role: 'gift', time: 470, fn: giftPart2 },
-  { id: 'senior2', name: 'ไม่มีใครได้ยิน', role: 'senior', time: 490, fn: seniorPart2 },
+  { id: 'senior2', name: 'ข้อความจากกิ๊ฟ', role: 'senior', time: 490, fn: seniorPart2 },
   { id: 'stealth', name: 'แอบขึ้นหอ', role: 'senior', time: 505, fn: stealthPart },
   { id: 'rescue', name: 'ไขตู้', role: 'senior', time: 508, fn: rescuePart },
   { id: 'ending', name: 'ตอนจบ', role: 'senior', time: 508, fn: endingPart }
@@ -2204,6 +2302,8 @@ function botStep(dt) {
   const pe = $('prompt'), pt = pe.classList.contains('hidden') ? '' : pe.textContent;
   if (/ปล่อย|นั่งลง|อย่าเพิ่ง/.test(pt)) setHold('bot', false); else if (/ค้าง/.test(pt)) setHold('bot', true);
   if (!$('bHand').classList.contains('hidden')) input.pressed.KeyF = true;
+  if (CH.opts && CH.sel == null) CH.pick(0);
+  if (/แตะข้อความ|เลือก/.test(pt)) setHold('bot', true);
   if (botT > .4) { botT = 0; input.advance = true; if (G.scene === Room && Room.hot) { const h = Room.hot; input.click = { x: h.x + h.w / 2, y: h.y + h.h / 2 }; } }
   if (G.scene === Stealth) { if (BOTPLAY) stealthBot(); else if (Stealth.t > 3) Stealth.done = true; document.body.dataset.catches = Stealth.catches; }
   if (!$('title').classList.contains('hidden') && TEX.face3) $('startBtn').click();
@@ -2280,6 +2380,12 @@ async function shot(name) {
     eyes: () => { setScene(Inside); Inside.reset({}); Inside.force = 1; Inside.peek = 1; Inside.eyes = 1; },
     pray: () => { setScene(Inside); Inside.reset({ heat: .9 }); Inside.banging = true; Inside.pray = 1; Inside.panic = .6; },
     flag: () => { setRole('senior', 'ลานเสาธง'); setScene(Flag); Flag.reset({}); },
+    chat: () => { setRole('senior', 'ลานเสาธง'); setScene(Flag); Flag.reset({ raised: 1, allow: true, mode: 'phone', calm: 99 }); G.clock = 492; setHold('shot', true); CH.reset(); CH.show(true);
+      [['พี่ มีคนเข้ามาในห้อง', 471], ['หน้ามันเละไปครึ่งนึง ตาขาวไปหมด', 475], ['มันยังอยู่!! มันมองเข้ามาในตู้', 485], ['ช่วยด้วย', 486], ['มันทุบตู้ พี่ช่วยหนูด้วย', 486]].forEach(([t, m]) => CH.msgs.push({ who: 'in', text: t, m }));
+      CH.shown = 5; CH.msgs.forEach(k => CH.bubble(k)); CH.ask(['นั่นอาจารย์เวรรึเปล่า พี่เห็นเดินเข้าห้องไป', 'ใจเย็นๆ นะ อยู่นิ่งๆ อย่าเพิ่งส่งเสียง']); CH.pick(0); CH.typed = 14;
+      hooks.push(() => CH.update(0)); document.body.classList.add('phoneMode'); prompt('แตะข้อความค้างไว้ — แอบพิมพ์ตอบกิ๊ฟ'); thought('ผู้หญิงที่พี่เห็นเดินเข้าห้อง... ไม่ใช่อาจารย์เวรเหรอ?', 30); },
+    chatdown: () => { setRole('senior', 'ลานเสาธง'); setScene(Flag); Flag.reset({ raised: 1, mode: 'phone' }); G.clock = 490; CH.reset(); CH.show(true);
+      [['พี่ มีคนเข้ามาในห้อง', 471], ['หายใจไม่ออกแล้ว', 488]].forEach(([t, m]) => CH.msgs.push({ who: 'in', text: t, m })); hooks.push(() => CH.update(0)); prompt('กดค้าง Space หรือคลิกค้าง — แอบหยิบมือถือขึ้นมาอ่าน · ซ่อนเมื่ออาจารย์เวรหันมา'); },
     flagzoom: () => { setScene(Flag); Flag.reset({}); Flag.look = 1; Flag.fig.on = true; Flag.fig.a = 1; Flag.fig.x = 1000; },
     stealth: () => { setScene(Stealth); Stealth.reset(); Stealth.p.x = 900; Stealth.cam = 300; },
     stealth2: () => { setScene(Stealth); Stealth.reset(); Stealth.p.x = 1700; Stealth.p.f = 1; Stealth.p.y = FLOORS[1]; Stealth.cam = 1100; },
