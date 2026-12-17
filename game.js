@@ -256,6 +256,7 @@ function floorTex(g, k, y0, y1, o = {}) {
 const LMS = 4;
 const [LM, lmg] = mk(W / LMS, H / LMS);
 function lit(g, amb, fn) {
+  if (g.isPx) return g.lit(amb, fn);
   const m = g.getTransform(), s = LM.width / g.canvas.width;
   lmg.setTransform(1, 0, 0, 1, 0, 0); lmg.globalCompositeOperation = 'source-over'; lmg.globalAlpha = 1;
   lmg.fillStyle = amb; lmg.fillRect(0, 0, LM.width, LM.height);
@@ -266,12 +267,14 @@ function lit(g, amb, fn) {
   g.drawImage(LM, 0, 0, g.canvas.width, g.canvas.height); g.restore();
 }
 function lamp(g, x, y, r, c, a = 1, sy = 1) {
+  if (g.isPx) return g.lamp(x, y, r, c, a, sy);
   g.save(); g.translate(x, y); g.scale(1, sy);
   const gr = g.createRadialGradient(0, 0, 0, 0, 0, r);
   gr.addColorStop(0, `rgba(${c},${a})`); gr.addColorStop(.35, `rgba(${c},${a * .55})`); gr.addColorStop(1, `rgba(${c},0)`);
   g.fillStyle = gr; g.fillRect(-r, -r, r * 2, r * 2); g.restore();
 }
 function beam(g, pts, x0, y0, x1, y1, c, a0, a1 = 0) {
+  if (g.isPx) return g.beam(pts, x0, y0, x1, y1, c, a0, a1);
   const gr = g.createLinearGradient(x0, y0, x1, y1); gr.addColorStop(0, `rgba(${c},${a0})`); gr.addColorStop(1, `rgba(${c},${a1})`);
   g.fillStyle = gr; g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fill();
 }
@@ -775,12 +778,13 @@ Object.assign(GL, {
   },
   render() {
     const { r, src, rtA, rtB, blurH, blurV } = GL, u = GL.fin.shader.resources.u.uniforms;
-    const sc = G.scene && G.scene.px;
+    const scn = G.scene;
     let bright = GL.bright, fin = GL.fin;
-    if (sc) {
-      if (!sc.root) sc.build();
-      if (PX.world.children[0] !== sc.root) { PX.world.removeChildren(); PX.world.addChild(sc.root); }
-      sc.update(G.time); sc.render(r);
+    if (scn) {
+      let root;
+      if (scn.px) { const sc = scn.px; if (!sc.root) sc.build(); sc.update(G.time); sc.render(r); root = sc.root; }
+      else { const A = PX.ctx || (PX.ctx = new PxCtx()); A.begin(); scn.draw(A, G.time); root = A.root; }
+      if (PX.world.children[0] !== root) { PX.world.removeChildren(); PX.world.addChild(root); }
       const sx = FX.weaveX + (FX.shake > .2 ? (R() - .5) * FX.shake : 0), sy = FX.weaveY + (FX.shake > .2 ? (R() - .5) * FX.shake : 0);
       PX.world.scale.set(K); PX.world.position.set(sx * K, sy * K); PX.film.scale.set(K);
       filmPx(PX.film);
@@ -849,6 +853,7 @@ function drawStudent(g, x, base, s, o = {}) {
   g.restore();
 }
 function drawBack(g, x, base, s, sh, t, i) {
+  if (g.isPx) { const b = backBake(s, sh); return g.drawImage(b.c, x + b.ox, base + Math.sin(t * .8 + i) * 1.2 + b.oy, b.w, b.h); }
   g.save(); g.translate(x, base + Math.sin(t * .8 + i) * 1.2); g.scale(s, s);
   const body = gg => { gg.beginPath(); gg.moveTo(-31, 0); gg.lineTo(-35, -196); gg.quadraticCurveTo(-41, -248, -18, -262); gg.lineTo(18, -262); gg.quadraticCurveTo(41, -248, 35, -196); gg.lineTo(31, 0); gg.closePath(); };
   g.fillStyle = col([216, 214, 206], sh); body(g); g.fill();
@@ -900,6 +905,7 @@ function drawTeacher(g, x, base, s, o = {}) {
 }
 const GH = (() => { const r = rng(3), st = [], sp = []; for (let i = 0; i < 52; i++) st.push({ x: r() * 2 - 1, l: .8 + r() * .55, w: 1 + r() * 2.4, ph: r() * 6.28 }); for (let i = 0; i < 14; i++) sp.push({ x: r() * 70 - 35, y: -r() * 140, r: 3 + r() * 10, a: .15 + r() * .3 }); return { st, sp }; })();
 function drawGhost(g, x, base, s, o = {}) {
+  if (g.isPx) return g.ghost(x, base, s, o);
   const t = o.t || 0, tilt = o.tilt || 0, ph = o.phase || 0, sh = o.shade ?? .3;
   const bob = -Math.abs(Math.sin(ph)) * 6;
   g.save(); g.translate(x, base + bob * s); g.scale(s, s); g.globalAlpha = o.alpha ?? 1;
@@ -1056,9 +1062,9 @@ function drawWardrobe(g, x, y, w, h, o = {}) {
     quad(0, 0, 1, ih); g.fill();
     const tp = pat(g, 'paint', .5);
     if (tp) {
-      g.save(); quad(0, 0, 1, ih); g.clip();
+      g.save();
       if (tp.setTransform) tp.setTransform(new DOMMatrix().translateSelf(hx, y).scaleSelf(-side * Math.max(.05, Math.abs(c)) * .5, .5));
-      g.globalCompositeOperation = 'multiply'; g.fillStyle = tp; g.fillRect(Math.min(hx, ex) - 2, y - 30, Math.abs(ex - hx) + 4, ih + 60);
+      g.globalCompositeOperation = 'multiply'; g.fillStyle = tp; quad(0, 0, 1, ih); g.fill();
       g.restore();
     }
     if (front && c > .12) {
@@ -1488,6 +1494,213 @@ function strand(m, i, x0, y0, cx, cy, x1, y1, w0, w1) {
   }
 }
 const PX = { built: {} };
+/* ---------------- Canvas 2D → Pixi translator ----------------
+   Scenes without a hand-built .px graph draw through PxCtx: the same draw(g, t) code, but every fill/stroke becomes
+   Pixi Graphics, drawImage becomes sprites, lit()/lamp()/beam() become a GPU light map, drawGhost() a ghost rig and
+   drawBack() a baked sprite. Gradients and patterns become texture fills (gradient textures cached by their stops).
+   clip() opens a child container masked by the current path until the matching restore().
+   Not supported (not needed by the scenes): fill rules, filters. */
+const PXCOL = new Map();
+function pxColor(s) {
+  let v = PXCOL.get(s); if (v) return v;
+  let r = 0, g = 0, b = 0, a = 1;
+  if (s[0] === '#') { let h = s.slice(1); if (h.length <= 4) h = [...h].map(c => c + c).join(''); r = parseInt(h.slice(0, 2), 16); g = parseInt(h.slice(2, 4), 16); b = parseInt(h.slice(4, 6), 16); if (h.length === 8) a = parseInt(h.slice(6, 8), 16) / 255; }
+  else { const m = s.match(/[\d.]+/g) || []; r = +m[0] || 0; g = +m[1] || 0; b = +m[2] || 0; if (m[3] != null) a = +m[3]; }
+  v = { color: (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(b), alpha: a };
+  if (PXCOL.size > 5000) PXCOL.clear(); PXCOL.set(s, v); return v;
+}
+class PxGrad { constructor(type, a) { this.type = type; this.a = a; this.stops = []; } addColorStop(o, c) { this.stops.push([o, c]); } }
+const PXGT = new Map();
+/* the texture for a gradient's colour stops: a 256×1 strip (linear) or a 64×64 disc (radial), clamped at the edges */
+function pxGradFill(gr) {
+  const rad = gr.type === 'r', k = gr.type + (rad ? (gr.a[2] / gr.a[5]).toFixed(3) : '') + gr.stops.map(([o, c]) => o + c).join('|');
+  let fg = PXGT.get(k);
+  if (!fg) {
+    if (PXGT.size > 400) { PXGT.forEach(f => f.texture.destroy(true)); PXGT.clear(); }
+    const n = rad ? 64 : 256, [c, g] = mk(n, rad ? 64 : 2);
+    const cg = rad ? g.createRadialGradient(32, 32, 32 * gr.a[2] / gr.a[5], 32, 32, 32) : g.createLinearGradient(0, 0, 256, 0);
+    gr.stops.forEach(([o, col]) => cg.addColorStop(o, col)); g.fillStyle = cg; g.fillRect(0, 0, n, rad ? 64 : 2);
+    fg = new PIXI.FillGradient({ type: 'linear', textureSpace: 'global' });
+    const src = new PIXI.CanvasSource({ resource: c }); src.style.addressMode = 'clamp-to-edge'; src.style.scaleMode = 'linear';
+    fg.texture = new PIXI.Texture({ source: src }); fg.texW = n; fg.texH = rad ? 64 : 2;
+    PXGT.set(k, fg);
+  }
+  return fg;
+}
+const PXTEX = new WeakMap();
+function pxTexOf(img, repeat) {
+  let t = PXTEX.get(img);
+  if (!t) { t = PIXI.Texture.from(img); PXTEX.set(img, t); }
+  if (repeat && t.source.style.addressMode !== 'repeat') { t.source.style.addressMode = 'repeat'; t.source.style.update(); }
+  return t;
+}
+const BACKS = new Map();
+function backBake(s, sh) {
+  const k = s + ':' + sh; let b = BACKS.get(k);
+  if (!b) { const kk = 2, w = 100 * s, h = 360 * s, [c, g] = mk(Math.ceil(w * kk), Math.ceil(h * kk)); g.scale(kk, kk); g.translate(w / 2, 350 * s); drawBack(g, 0, 0, s, sh, 0, 0); b = { c, ox: -w / 2, oy: -350 * s, w, h }; BACKS.set(k, b); }
+  return b;
+}
+class PxCtx {
+  constructor() { this.isPx = true; this.root = new PIXI.Container(); this.gs = []; this.sps = []; this.txs = []; this.ghs = []; this.rts = []; this.cps = []; this.canvas = { width: W, height: H }; this.begin(); }
+  begin() {
+    this.root.removeChildren(); this.par = this.root; this.gi = this.si = this.ti = this.hi = this.ri = this.ci = 0; this.cur = null; this.curB = null;
+    this.m = [1, 0, 0, 1, 0, 0]; this.st = []; this.path = []; this.lx = this.ly = this.sx = this.sy = 0; this.has = false;
+    this.fillStyle = '#000'; this.strokeStyle = '#000'; this.lineWidth = 1; this.lineCap = 'butt'; this.lineJoin = 'miter'; this.globalAlpha = 1;
+    this.globalCompositeOperation = 'source-over'; this.font = '10px sans-serif'; this.textAlign = 'start'; this.dash = null; this.filter = 'none';
+  }
+  _blend() { const o = this.globalCompositeOperation; return o === 'multiply' ? 'multiply' : o === 'screen' ? 'screen' : o === 'lighter' ? 'add' : 'normal'; }
+  _gr() {
+    const b = this._blend();
+    if (!this.cur || this.curB !== b) { let g = this.gs[this.gi]; if (!g) g = this.gs[this.gi] = new PIXI.Graphics(); this.gi++; g.clear(); g.blendMode = b; this.par.addChild(g); this.cur = g; this.curB = b; }
+    return this.cur;
+  }
+  _brk() { this.cur = null; }
+  save() { this.st.push([this.m.slice(), this.fillStyle, this.strokeStyle, this.lineWidth, this.lineCap, this.lineJoin, this.globalAlpha, this.globalCompositeOperation, this.font, this.textAlign, this.dash, this.par]); }
+  restore() {
+    const v = this.st.pop(); if (!v) return; const p = this.par;
+    [this.m, this.fillStyle, this.strokeStyle, this.lineWidth, this.lineCap, this.lineJoin, this.globalAlpha, this.globalCompositeOperation, this.font, this.textAlign, this.dash, this.par] = v;
+    if (p !== this.par) this._brk();
+  }
+  translate(x, y) { const m = this.m; m[4] += m[0] * x + m[2] * y; m[5] += m[1] * x + m[3] * y; }
+  scale(x, y) { const m = this.m; m[0] *= x; m[1] *= x; m[2] *= y; m[3] *= y; }
+  rotate(r) { const m = this.m, c = Math.cos(r), s = Math.sin(r), a = m[0], b = m[1], cc = m[2], d = m[3]; m[0] = a * c + cc * s; m[1] = b * c + d * s; m[2] = -a * s + cc * c; m[3] = -b * s + d * c; }
+  setTransform(a, b, c, d, e, f) { if (typeof a === 'object') this.m = [a.a, a.b, a.c, a.d, a.e, a.f]; else this.m = [a, b, c, d, e, f]; }
+  getTransform() { const m = this.m; return { a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] }; }
+  setLineDash(d) { this.dash = d && d.length ? d : null; }
+  clip() {
+    if (!this.path.length) return;
+    let e = this.cps[this.ci]; if (!e) e = this.cps[this.ci] = { c: new PIXI.Container(), mk: new PIXI.Graphics() }; this.ci++;
+    e.c.removeChildren(); e.mk.clear(); this._replay(e.mk, this.path); e.mk.fill(0xffffff);
+    e.c.addChild(e.mk); e.c.mask = e.mk; this.par.addChild(e.c); this.par = e.c; this._brk();
+  }
+  _x(x, y) { const m = this.m; return m[0] * x + m[2] * y + m[4]; }
+  _y(x, y) { const m = this.m; return m[1] * x + m[3] * y + m[5]; }
+  _sc() { const m = this.m; return Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])); }
+  beginPath() { this.path = []; this.has = false; }
+  moveTo(x, y) { this.path.push(['M', this._x(x, y), this._y(x, y)]); this.lx = this.sx = x; this.ly = this.sy = y; this.has = true; }
+  lineTo(x, y) { if (!this.has) return this.moveTo(x, y); this.path.push(['L', this._x(x, y), this._y(x, y)]); this.lx = x; this.ly = y; }
+  quadraticCurveTo(cx, cy, x, y) { if (!this.has) this.moveTo(cx, cy); this.path.push(['Q', this._x(cx, cy), this._y(cx, cy), this._x(x, y), this._y(x, y)]); this.lx = x; this.ly = y; }
+  bezierCurveTo(c1x, c1y, c2x, c2y, x, y) { if (!this.has) this.moveTo(c1x, c1y); this.path.push(['B', this._x(c1x, c1y), this._y(c1x, c1y), this._x(c2x, c2y), this._y(c2x, c2y), this._x(x, y), this._y(x, y)]); this.lx = x; this.ly = y; }
+  closePath() { if (this.has) { this.path.push(['Z']); this.lx = this.sx; this.ly = this.sy; } }
+  rect(x, y, w, h) { this.moveTo(x, y); this.lineTo(x + w, y); this.lineTo(x + w, y + h); this.lineTo(x, y + h); this.closePath(); }
+  arc(x, y, r, a0, a1, ccw) { this.ellipse(x, y, r, r, 0, a0, a1, ccw); }
+  ellipse(x, y, rx, ry, rot, a0, a1, ccw) {
+    const T = Math.PI * 2; let sw = a1 - a0;
+    if (!ccw) { if (sw >= T) sw = T; else { sw %= T; if (sw < 0) sw += T; } } else { if (-sw >= T) sw = -T; else { sw %= T; if (sw > 0) sw -= T; } }
+    const rw = Math.max(rx, ry) * this._sc(), n = Math.max(3, Math.min(72, Math.ceil(Math.abs(sw) / T * (6 + Math.sqrt(rw) * 3.2))));
+    const cr = Math.cos(rot), sr = Math.sin(rot);
+    for (let i = 0; i <= n; i++) {
+      const th = a0 + sw * i / n, ex = rx * Math.cos(th), ey = ry * Math.sin(th), px = x + ex * cr - ey * sr, py = y + ex * sr + ey * cr;
+      if (i === 0 && !this.has) this.moveTo(px, py); else this.lineTo(px, py);
+    }
+  }
+  arcTo(x1, y1, x2, y2, r) {
+    if (!this.has) return this.moveTo(x1, y1);
+    let ax = this.lx - x1, ay = this.ly - y1, bx = x2 - x1, by = y2 - y1; const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+    if (!la || !lb || !r) return this.lineTo(x1, y1);
+    ax /= la; ay /= la; bx /= lb; by /= lb;
+    const cos = Math.max(-1, Math.min(1, ax * bx + ay * by)), half = Math.acos(cos) / 2;
+    if (half < 1e-4 || Math.abs(half - Math.PI / 2) < 1e-4) return this.lineTo(x1, y1);
+    const d = r / Math.tan(half), t1x = x1 + ax * d, t1y = y1 + ay * d, t2x = x1 + bx * d, t2y = y1 + by * d;
+    let mx = ax + bx, my = ay + by; const lm = Math.hypot(mx, my); mx /= lm; my /= lm;
+    const cd = r / Math.sin(half), cx = x1 + mx * cd, cy = y1 + my * cd;
+    const s0 = Math.atan2(t1y - cy, t1x - cx); let dd = Math.atan2(t2y - cy, t2x - cx) - s0;
+    while (dd > Math.PI) dd -= Math.PI * 2; while (dd < -Math.PI) dd += Math.PI * 2;
+    this.lineTo(t1x, t1y); this.ellipse(cx, cy, r, r, 0, s0, s0 + dd, dd < 0);
+    this.lx = t2x; this.ly = t2y;
+  }
+  _style(st) {
+    const ga = this.globalAlpha;
+    if (typeof st === 'string') { const c = pxColor(st); return { color: c.color, alpha: c.alpha * ga }; }
+    const m = this.m;
+    if (st instanceof PxGrad) {
+      const fg = pxGradFill(st), a = st.a; let M;
+      if (st.type === 'l') { const dx = a[2] - a[0], dy = a[3] - a[1], ds = Math.hypot(dx, dy) || 1e-6; M = new PIXI.Matrix().scale(ds / 256, 1).rotate(Math.atan2(dy, dx)).translate(a[0], a[1]); }
+      else { const r = a[5] || 1e-6; M = new PIXI.Matrix().scale(2 * r / 64, 2 * r / 64).translate(a[3] - r, a[4] - r); }
+      fg.transform = new PIXI.Matrix(m[0], m[1], m[2], m[3], m[4], m[5]).append(M);
+      return { fill: fg, alpha: ga };
+    }
+    if (st && st.img) {
+      const t = pxTexOf(st.img, true), pm = st.mat;
+      const M = new PIXI.Matrix(m[0], m[1], m[2], m[3], m[4], m[5]); if (pm) M.append(new PIXI.Matrix(pm.a, pm.b, pm.c, pm.d, pm.e, pm.f));
+      return { texture: t, matrix: M, textureSpace: 'global', alpha: ga };
+    }
+    return { color: 0, alpha: ga };
+  }
+  _replay(g, path) {
+    g.beginPath();
+    for (const p of path) { const k = p[0]; if (k === 'M') g.moveTo(p[1], p[2]); else if (k === 'L') g.lineTo(p[1], p[2]); else if (k === 'Q') g.quadraticCurveTo(p[1], p[2], p[3], p[4]); else if (k === 'B') g.bezierCurveTo(p[1], p[2], p[3], p[4], p[5], p[6]); else g.closePath(); }
+  }
+  fill() { if (!this.path.length) return; const g = this._gr(); this._replay(g, this.path); g.fill(this._style(this.fillStyle)); }
+  _dashed(path) {
+    const out = [], d = this.dash, sc = this._sc(), on = d[0] * sc, off = (d[1] ?? d[0]) * sc; let px = 0, py = 0, sx = 0, sy = 0;
+    const seg = (x0, y0, x1, y1) => { const L = Math.hypot(x1 - x0, y1 - y0); for (let u = 0; u < L; u += on + off) { const e = Math.min(L, u + on); out.push(['M', x0 + (x1 - x0) * u / L, y0 + (y1 - y0) * u / L], ['L', x0 + (x1 - x0) * e / L, y0 + (y1 - y0) * e / L]); } };
+    for (const p of path) { if (p[0] === 'M') { px = sx = p[1]; py = sy = p[2]; } else if (p[0] === 'Z') { seg(px, py, sx, sy); px = sx; py = sy; } else { const x = p[p.length - 2], y = p[p.length - 1]; seg(px, py, x, y); px = x; py = y; } }
+    return out;
+  }
+  stroke() {
+    if (!this.path.length) return; const g = this._gr();
+    this._replay(g, this.dash ? this._dashed(this.path) : this.path);
+    g.stroke({ ...this._style(this.strokeStyle), width: this.lineWidth * this._sc(), cap: this.lineCap, join: this.lineJoin });
+  }
+  _quad(x, y, w, h) { return [this._x(x, y), this._y(x, y), this._x(x + w, y), this._y(x + w, y), this._x(x + w, y + h), this._y(x + w, y + h), this._x(x, y + h), this._y(x, y + h)]; }
+  fillRect(x, y, w, h) { const g = this._gr(); g.beginPath(); g.poly(this._quad(x, y, w, h)).fill(this._style(this.fillStyle)); }
+  strokeRect(x, y, w, h) { const p = this.path, hs = this.has; this.beginPath(); this.rect(x, y, w, h); this.stroke(); this.path = p; this.has = hs; }
+  clearRect() { }
+  createLinearGradient(x0, y0, x1, y1) { return new PxGrad('l', [x0, y0, x1, y1]); }
+  createRadialGradient(x0, y0, r0, x1, y1, r1) { return new PxGrad('r', [x0, y0, r0, x1, y1, r1]); }
+  createPattern(img) { return { img, mat: null, setTransform(m) { this.mat = m; } }; }
+  /* sprites, text, rigs and light maps go between Graphics runs to keep the painter's order */
+  _sprite(tex, M, alpha, blend) {
+    let sp = this.sps[this.si]; if (!sp) sp = this.sps[this.si] = new PIXI.Sprite(); this.si++;
+    sp.texture = tex; sp.setFromMatrix(M); sp.alpha = alpha; sp.blendMode = blend; sp.tint = 0xffffff; this.par.addChild(sp); this._brk(); return sp;
+  }
+  drawImage(img, a, b, c, d, e, f, g2, h2) {
+    if (!img) return; const iw = img.width, ih = img.height, m = this.m;
+    let tex = pxTexOf(img), x = a, y = b, w = c ?? iw, h = d ?? ih;
+    if (e !== undefined) { const k = a + ',' + b + ',' + c + ',' + d; img.__sub = img.__sub || {}; tex = img.__sub[k] || (img.__sub[k] = new PIXI.Texture({ source: pxTexOf(img).source, frame: new PIXI.Rectangle(a, b, c, d) })); x = e; y = f; w = g2; h = h2; }
+    const M = new PIXI.Matrix(m[0], m[1], m[2], m[3], m[4], m[5]).append(new PIXI.Matrix(w / tex.width, 0, 0, h / tex.height, x, y));
+    this._sprite(tex, M, this.globalAlpha, this._blend());
+  }
+  fillText(str, x, y) {
+    let t = this.txs[this.ti]; if (!t) t = this.txs[this.ti] = new PIXI.Text({ text: '', resolution: 2 }); this.ti++;
+    const fm = this.font.match(/(\d{3})?\s*([\d.]+)px\s+(.+)/) || [], c = pxColor(typeof this.fillStyle === 'string' ? this.fillStyle : '#fff');
+    const key = this.font + c.color;
+    if (t.__k !== key) { t.__k = key; t.style = { fontFamily: (fm[3] || 'sans-serif').replace(/['"]/g, ''), fontSize: +fm[2] || 10, fontWeight: fm[1] || 'normal', fill: c.color }; }
+    if (t.text !== str) t.text = str;
+    t.anchor.set(this.textAlign === 'center' ? .5 : this.textAlign === 'right' || this.textAlign === 'end' ? 1 : 0, .78);
+    t.position.set(this._x(x, y), this._y(x, y)); t.scale.set(this._sc()); t.alpha = c.alpha * this.globalAlpha; t.blendMode = this._blend();
+    this.par.addChild(t); this._brk();
+  }
+  lamp(x, y, r, c, a = 1, sy = 1) {
+    const m = this.m, M = new PIXI.Matrix(m[0], m[1], m[2], m[3], m[4], m[5]).append(new PIXI.Matrix(r * 2 / 256, 0, 0, r * 2 / 256 * sy, x - r, y - r * sy));
+    this._sprite(pxLampTex(), M, a, this._blend()).tint = rgbN(c);
+  }
+  beam(pts, x0, y0, x1, y1, c, a0, a1 = 0) {
+    if (a0 <= .001 && a1 <= .001) return;
+    const top = Math.max(a0, a1), gr = new PxGrad('l', [x0, y0, x1, y1]);
+    gr.addColorStop(0, 'rgba(' + c + ',' + (a0 / top).toFixed(2) + ')'); gr.addColorStop(1, 'rgba(' + c + ',' + (a1 / top).toFixed(2) + ')');
+    const g = this._gr(), st = this._style(gr); st.alpha = top * this.globalAlpha;
+    g.beginPath(); g.poly(pts.flatMap(([px, py]) => [this._x(px, py), this._y(px, py)])).fill(st);
+  }
+  ghost(x, base, s, o) {
+    const sh = o.shade ?? .3; let e = this.ghs[this.hi];
+    if (!e || e.sh !== sh) { e = this.ghs[this.hi] = { sh, wrap: new PIXI.Container(), rig: buildGhostPx(sh) }; e.wrap.addChild(e.rig.root); }
+    this.hi++;
+    const m = this.m; e.wrap.setFromMatrix(new PIXI.Matrix(m[0], m[1], m[2], m[3], m[4], m[5]));
+    updateGhostPx(e.rig, x, base, s, o); e.rig.root.alpha *= this.globalAlpha; this.par.addChild(e.wrap); this._brk();
+  }
+  lit(amb, fn) {
+    const L = this.lmCtx || (this.lmCtx = new PxCtx()), m = this.m;
+    L.begin(); L.fillStyle = amb; L.fillRect(0, 0, W / LMS, H / LMS); L.globalCompositeOperation = 'lighter';
+    L.m = m.map(v => v / LMS);
+    fn(L);
+    let rt = this.rts[this.ri]; if (!rt) rt = this.rts[this.ri] = PIXI.RenderTexture.create({ width: W / LMS, height: H / LMS }); this.ri++;
+    GL.r.render({ container: L.root, target: rt });
+    this._sprite(rt, new PIXI.Matrix(LMS, 0, 0, LMS, 0, 0), 1, 'multiply');
+  }
+}
+
 /* soft round light (same falloff as lamp()) and a radial glow, white, tinted per use */
 function pxLampTex() {
   if (PX.lampTex) return PX.lampTex;
@@ -2154,7 +2367,7 @@ const TitleScene = {
     for (let i = 0; i < n; i++) {
       const y = y0 + i * (sl + gp);
       g.fillStyle = '#050403'; g.fillRect(x0, y + sl, w, gp);
-      if (this.eye > .05 && i === 1 && TEX.eyes3) { g.save(); g.globalAlpha = this.eye * .9; g.beginPath(); g.rect(x0, y + sl, w, gp); g.clip(); g.drawImage(TEX.eyes3, 640 - 230, y + sl - 38, 460, 150); g.restore(); }
+      if (this.eye > .05 && i === 1 && TEX.eyes3) { const E = TEX.eyes3, k = E.height / 150; g.save(); g.globalAlpha = this.eye * .9; g.drawImage(E, 0, 38 * k, E.width, gp * k, 640 - 230, y + sl, 460, gp); g.restore(); }
       if (!TITLE_BG) { g.fillStyle = '#1a140f'; g.fillRect(x0, y, w, sl); }
     }
     const fl = .9 + .1 * Math.sin(t * 7.3) * Math.sin(t * 2.1) + (R() < .01 ? -.4 : 0);
@@ -2717,7 +2930,7 @@ function frame(now) {
   FX.heat = G.scene === Inside ? clamp((Inside.heat - .25) / .7) : 0;
   FX.bars = damp(FX.bars, (G.scene && G.scene.bars) || 0, 2.5, Math.max(dt, 1 / 60));
   FX.weaveX = damp(FX.weaveX, (R() - .5) * 1.6, 6, 1 / 60); FX.weaveY = damp(FX.weaveY, (R() - .5) * 1.2, 6, 1 / 60);
-  if ((!BOT || G.frame % 6 === 0) && GL.on && G.scene && G.scene.px) GL.render();
+  if ((!BOT || G.frame % 6 === 0) && GL.on && G.scene) GL.render();
   else if (!BOT || G.frame % 6 === 0) {
     ctx.setTransform(K, 0, 0, K, 0, 0);
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
