@@ -197,3 +197,8 @@ body:not(.touch) .tc{display:none}
 body.phoneMode #thoughts{bottom:auto;top:20%}
 body.phoneMode #prompt{bottom:auto;top:11%}
 body.phoneMode #meter{bottom:auto;top:5.2em}
+
+/* GPU renderer: the WebGL canvas shows the frame; the 2D canvas stays underneath (transparent) for input */
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+body.gl #c{filter:none;opacity:0}
+body.gl #vig{display:none}

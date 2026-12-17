@@ -1,9 +1,9 @@
 /* Offline support for the home-screen app.
    Game files: network first (revalidated, so a 304 costs almost nothing), cache as the fallback — updates show up on the next launch online.
    Images and fonts: cache first. */
-const CACHE = 'tumai-v1';
+const CACHE = 'tumai-v2';
 const CORE = [
-  './', 'index.html', 'style.css', 'game.js', 'sfx.js', 'manifest.webmanifest',
+  './', 'index.html', 'style.css', 'game.js', 'sfx.js', 'manifest.webmanifest', 'lib/pixi.min.js',
   'assets/ghost1.png', 'assets/ghost2.png', 'assets/ghost3.png',
   'assets/tex/wall.jpg', 'assets/tex/peel.jpg', 'assets/tex/wood.jpg', 'assets/tex/paint.jpg',
   'assets/tex/concrete.jpg', 'assets/tex/ground.jpg', 'assets/tex/tile.jpg',
@@ -21,7 +21,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   const font = /fonts\.(googleapis|gstatic)\.com$/.test(url.hostname);
   if (url.origin !== location.origin && !font) return;
-  const cacheFirst = font || /\.(png|jpg|woff2?)$/.test(url.pathname);
+  const cacheFirst = font || /\.(png|jpg|woff2?)$/.test(url.pathname) || url.pathname.includes('/lib/');
   if (cacheFirst) {
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
       if (res.ok || res.type === 'opaque') { const cp = res.clone(); caches.open(CACHE).then(c => c.put(req, cp)); }

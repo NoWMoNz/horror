@@ -15,6 +15,7 @@ const COARSE = matchMedia('(pointer:coarse)').matches;
 const Q = { tier: (() => { const u = new URLSearchParams(location.search).get('q'); if (u != null) return +u; let t = COARSE ? 2 : 3; try { const v = localStorage.getItem('qtier'); if (v != null) t = Math.min(t, +v); } catch (e) { } return t; })(), dpr: [.7, 1, 1.25, 1.5], ema: 1 / 60, slow: 0 };
 const wrap = $('wrap');
 let K = 1;
+const GL = { on: false };
 /* safe-area insets (notch, home indicator) read from CSS env() */
 const SAFE = document.createElement('div'); SAFE.id = 'safe'; document.body.appendChild(SAFE);
 function insets() { const c = getComputedStyle(SAFE); return [c.paddingTop, c.paddingRight, c.paddingBottom, c.paddingLeft].map(v => parseFloat(v) || 0); }
@@ -28,6 +29,7 @@ function resize() {
   const dpr = Math.min(window.devicePixelRatio || 1, Q.dpr[Q.tier]);
   K = s * dpr;
   cvs.width = Math.round(W * K); cvs.height = Math.round(H * K);
+  if (GL.on) GL.resize();
 }
 addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 350)); resize();
 if (COARSE) document.body.classList.add('touch');
@@ -607,12 +609,14 @@ async function card(o) {
 }
 
 /* ---------------- FX ---------------- */
-const FX = { shake: 0, flash: 0, flashCol: '#fff', grain: 1, flicker: 0, bloom: .55, desat: .5, tint: .32, bars: 0, weaveX: 0, weaveY: 0, expo: 0 };
+const FX = { shake: 0, flash: 0, flashCol: '#fff', grain: 1, flicker: 0, bloom: .55, desat: .5, tint: .32, bars: 0, weaveX: 0, weaveY: 0, expo: 0, glitch: 0, heat: 0 };
 /* film look: bloom on highlights, sickly teal grade, desaturation, vignette, grain, dust, scratches, exposure flicker */
 const [BL1, bl1] = mk(320, 180), [BL2, bl2] = mk(160, 90), [BL3, bl3] = mk(64, 36);
 const SCR = [], DUST = [];
-function postFX(g) {
+function postFX(g, gpu = false) {
   const cw = cvs.width, ch = cvs.height, q = Q.tier;
+  FX.expo = damp(FX.expo, R() * .07, 18, 1 / 60);
+  if (!gpu) {
   g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
   /* bloom: threshold a tiny copy (x^3 via multiply), add a wider blur level, then one upscaled 'screen' pass */
   if (FX.bloom > 0 && q >= 2) {
@@ -627,7 +631,6 @@ function postFX(g) {
     g.globalCompositeOperation = 'screen'; g.globalAlpha = FX.bloom; g.drawImage(BL2, 0, 0, cw, ch);
   }
   /* grade: teal multiply (exposure flicker folded in) + teal lift in the blacks. Desaturation is a CSS filter on the canvas. */
-  FX.expo = damp(FX.expo, R() * .07, 18, 1 / 60);
   const e = 1 - FX.expo;
   g.globalAlpha = 1; g.globalCompositeOperation = 'multiply';
   g.fillStyle = `rgb(${214 * e | 0},${234 * e | 0},${228 * e | 0})`; g.fillRect(0, 0, cw, ch);
@@ -640,6 +643,7 @@ function postFX(g) {
     g.drawImage(gf, ox, oy, W + 200, H + 120);
     g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
   }
+  } else g.save();
   /* dust & hair on the print */
   if (R() < .35) DUST.push({ x: R() * W, y: R() * H, r: .6 + R() * 2.2, life: 1 + (R() * 3 | 0), dark: R() < .7, hair: R() < .08, a: R() * 6.28 });
   DUST.forEach(d => {
@@ -657,7 +661,107 @@ function postFX(g) {
   if (FX.flash > .002) { g.globalAlpha = Math.min(1, FX.flash); g.fillStyle = FX.flashCol; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
   g.restore();
 }
-function jolt(sh, fl = 0, colr = '#fff') { FX.shake = Math.max(FX.shake, sh); if (fl) { FX.flash = fl; FX.flashCol = colr; } }
+function jolt(sh, fl = 0, colr = '#fff') { FX.shake = Math.max(FX.shake, sh); FX.glitch = Math.max(FX.glitch, Math.min(1, sh / 14)); if (fl) { FX.flash = fl; FX.flashCol = colr; } }
+
+/* ---------------- GPU film pipeline (PixiJS / WebGL) ----------------
+   The scene is still painted with Canvas 2D into cvs; Pixi takes it as a texture each frame and does the film look
+   on the GPU: bright-pass bloom (2 blur levels), grade, desaturation, grain, vignette, heat haze, lens warp, chromatic
+   aberration and tearing on jumpscares. Falls back to the CPU postFX when WebGL is missing (?gl=0 forces it). */
+const GLSL_V = `in vec2 aPosition; in vec2 aUV; out vec2 vUV;
+uniform mat3 uProjectionMatrix; uniform mat3 uWorldTransformMatrix; uniform mat3 uTransformMatrix;
+void main() { mat3 mvp = uProjectionMatrix * uWorldTransformMatrix * uTransformMatrix; gl_Position = vec4((mvp * vec3(aPosition, 1.0)).xy, 0.0, 1.0); vUV = aUV; }`;
+const GLSL_BRIGHT = `precision highp float; in vec2 vUV; uniform sampler2D uTexture;
+void main() {
+  vec3 c = (texture2D(uTexture, vUV + vec2(-.0009, -.0016)).rgb + texture2D(uTexture, vUV + vec2(.0009, -.0016)).rgb
+          + texture2D(uTexture, vUV + vec2(-.0009, .0016)).rgb + texture2D(uTexture, vUV + vec2(.0009, .0016)).rgb) * .25;
+  gl_FragColor = vec4(c * c * c, 1.0);
+}`;
+const GLSL_BLUR = `precision highp float; in vec2 vUV; uniform sampler2D uTexture; uniform vec2 uDir;
+void main() {
+  vec3 c = texture2D(uTexture, vUV).rgb * .227;
+  c += (texture2D(uTexture, vUV + uDir * 1.385).rgb + texture2D(uTexture, vUV - uDir * 1.385).rgb) * .316;
+  c += (texture2D(uTexture, vUV + uDir * 3.231).rgb + texture2D(uTexture, vUV - uDir * 3.231).rgb) * .07;
+  gl_FragColor = vec4(c, 1.0);
+}`;
+const GLSL_FINAL = `precision highp float; in vec2 vUV;
+uniform sampler2D uTexture; uniform sampler2D uBloom;
+uniform float uTime; uniform float uGrain; uniform float uBloomAmt; uniform float uExpo; uniform float uSat;
+uniform float uHeat; uniform float uGlitch; uniform float uSeed; uniform vec2 uRes;
+float hash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+void main() {
+  vec2 uv = vUV;
+  if (uHeat > 0.0) {
+    float w = sin(uv.y * 34.0 + uTime * 2.6) * .6 + sin(uv.y * 77.0 - uTime * 4.1 + uv.x * 11.0) * .4;
+    uv.x += w * .0024 * uHeat;
+    uv.y += sin(uv.x * 23.0 + uTime * 1.9) * .0015 * uHeat;
+  }
+  if (uGlitch > .05) {
+    float band = floor(uv.y * 26.0 + uSeed * 9.0);
+    if (hash(vec2(band, uSeed)) > 1.0 - uGlitch * .3) uv.x += (hash(vec2(band, uSeed + 3.7)) - .5) * .07 * uGlitch;
+  }
+  vec2 c = uv - .5;
+  float k = .06 + uGlitch * .16;
+  vec2 cc = c * (1.0 + k * dot(c, c));
+  float ca = .003 + uGlitch * .028;
+  vec2 ur = .5 + cc * (1.0 + ca), ug = .5 + cc, ub = .5 + cc * (1.0 - ca);
+  vec3 col = vec3(texture2D(uTexture, ur).r, texture2D(uTexture, ug).g, texture2D(uTexture, ub).b);
+  vec3 bl = texture2D(uBloom, ug).rgb * uBloomAmt;
+  col = 1.0 - (1.0 - col) * (1.0 - bl);
+  col *= vec3(.839, .918, .894) * (1.0 - uExpo);
+  col = 1.0 - (1.0 - col) * vec3(.965, .933, .933);
+  float l = dot(col, vec3(.2126, .7152, .0722));
+  col = mix(vec3(l), col, uSat);
+  col = (col - .5) * 1.05 + .5;
+  vec2 px = floor(gl_FragCoord.xy / (uRes.y / 560.0));
+  float n = hash(px + fract(uTime * 7.31) * 517.0) + hash(px * 1.7 + fract(uTime * 3.17) * 311.0) - 1.0;
+  col += n * .075 * uGrain * (1.15 - abs(l - .45));
+  float d = length(c / .72);
+  float v = d < .4 ? 0.0 : d < .68 ? (d - .4) / .28 * .3 : .3 + min(1.0, (d - .68) / .32) * .62;
+  col *= 1.0 - v;
+  if (ug.x < 0.0 || ug.x > 1.0 || ug.y < 0.0 || ug.y > 1.0) col = vec3(0.0);
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`;
+Object.assign(GL, {
+  async init() {
+    if (!window.PIXI || new URLSearchParams(location.search).get('gl') === '0') return;
+    try {
+      const P = PIXI, glc = document.createElement('canvas'); glc.id = 'gl'; wrap.insertBefore(glc, cvs);
+      const r = await P.autoDetectRenderer({ preference: 'webgl', canvas: glc, width: cvs.width, height: cvs.height, resolution: 1, antialias: false, background: '#000', powerPreference: 'high-performance', hello: false });
+      const quad = () => new P.Geometry({ attributes: { aPosition: [0, 0, 1, 0, 1, 1, 0, 1], aUV: [0, 0, 1, 0, 1, 1, 0, 1] }, indexBuffer: [0, 1, 2, 0, 2, 3] });
+      const prog = f => P.GlProgram.from({ vertex: GLSL_V, fragment: f });
+      const src = new P.CanvasSource({ resource: cvs, width: cvs.width, height: cvs.height, resolution: 1 });
+      src.style.scaleMode = 'linear'; src.style.addressMode = 'clamp-to-edge';
+      const BW = 256, BH = 144, rtA = P.RenderTexture.create({ width: BW, height: BH }), rtB = P.RenderTexture.create({ width: BW, height: BH });
+      const mesh = (f, res, w, h) => { const m = new P.Mesh({ geometry: quad(), shader: new P.Shader({ glProgram: prog(f), resources: res }) }); m.scale.set(w, h); return m; };
+      const bright = mesh(GLSL_BRIGHT, { uTexture: src }, BW, BH);
+      const bu = () => ({ uDir: { value: new Float32Array([0, 0]), type: 'vec2<f32>' } });
+      const blurH = mesh(GLSL_BLUR, { uTexture: rtA.source, b: bu() }, BW, BH), blurV = mesh(GLSL_BLUR, { uTexture: rtB.source, b: bu() }, BW, BH);
+      const U = { uTime: { value: 0, type: 'f32' }, uGrain: { value: 1, type: 'f32' }, uBloomAmt: { value: .55, type: 'f32' }, uExpo: { value: 0, type: 'f32' }, uSat: { value: .52, type: 'f32' },
+        uHeat: { value: 0, type: 'f32' }, uGlitch: { value: 0, type: 'f32' }, uSeed: { value: 0, type: 'f32' }, uRes: { value: new Float32Array([cvs.width, cvs.height]), type: 'vec2<f32>' } };
+      const fin = mesh(GLSL_FINAL, { uTexture: src, uBloom: rtA.source, u: U }, cvs.width, cvs.height);
+      Object.assign(GL, { r, src, rtA, rtB, bright, blurH, blurV, fin, on: true });
+      document.body.classList.add('gl');
+      glc.addEventListener('webglcontextlost', e => { e.preventDefault(); GL.on = false; document.body.classList.remove('gl'); glc.remove(); console.log('GL lost: back to 2D'); });
+    } catch (e) { console.log('GL off: ' + e); GL.on = false; }
+  },
+  resize() { GL.r.resize(cvs.width, cvs.height); GL.src.resize(cvs.width, cvs.height, 1); GL.fin.scale.set(cvs.width, cvs.height); GL.fin.shader.resources.u.uniforms.uRes = new Float32Array([cvs.width, cvs.height]); },
+  render() {
+    const { r, src, rtA, rtB, bright, blurH, blurV, fin } = GL, u = fin.shader.resources.u.uniforms;
+    src.update();
+    const bloom = FX.bloom > 0 && Q.tier >= 1;
+    if (bloom) {
+      r.render({ container: bright, target: rtA });
+      for (const st of [1, 2.6]) {
+        blurH.shader.resources.b.uniforms.uDir = new Float32Array([st / 256, 0]); r.render({ container: blurH, target: rtB });
+        blurV.shader.resources.b.uniforms.uDir = new Float32Array([0, st / 144]); r.render({ container: blurV, target: rtA });
+      }
+    }
+    u.uTime = G.time % 1000; u.uGrain = FX.grain; u.uBloomAmt = bloom ? FX.bloom * 1.05 : 0; u.uExpo = FX.expo; u.uSat = .52;
+    u.uHeat = FX.heat; u.uGlitch = FX.glitch; u.uSeed = (G.frame * 13.37) % 97;
+    r.render({ container: fin });
+  }
+});
+GL.init();
 
 /* =====================================================================
    CHARACTER DRAWING
@@ -2310,6 +2414,7 @@ function botStep(dt) {
   document.body.dataset.clock = fmt(G.clock); document.body.dataset.sfx = AU.buf ? Object.keys(AU.buf).join(",") : "none";
 }
 let last = performance.now();
+const PROBE = new URLSearchParams(location.search).get('perf') ? { n: -60, js: 0, iv: 0 } : null;
 const PERF = { ema: 1 / 60, t: 0 };
 function frame(now) {
   /* 120 Hz screens: render every other refresh (60 fps) to halve GPU work; 60/90 Hz run every refresh */
@@ -2322,6 +2427,7 @@ function frame(now) {
       if (Q.slow > 1.5) { Q.tier--; Q.slow = 0; PERF.t = 0; Q.ema = 1 / 60; resize(); try { localStorage.setItem('qtier', Q.tier); } catch (e) { } }
     } else Q.slow = Math.max(0, Q.slow - rdt * .5);
   }
+  const pt0 = performance.now();
   const dt = G.paused ? 0 : Math.min(.05, rdt) * (BOT || 1); last = now; DT = dt; G.time += dt; G.frame++;
   if (G.paused) { input.click = null; input.advance = false; input.pressed = {}; }
   else {
@@ -2330,7 +2436,8 @@ function frame(now) {
     if (G.scene && G.scene.update) G.scene.update(dt);
     AU.update(dt);
   }
-  FX.shake *= Math.exp(-7 * dt); FX.flash *= Math.exp(-4 * dt);
+  FX.shake *= Math.exp(-7 * dt); FX.flash *= Math.exp(-4 * dt); FX.glitch *= Math.exp(-2.6 * dt);
+  FX.heat = G.scene === Inside ? clamp((Inside.heat - .25) / .7) : 0;
   FX.bars = damp(FX.bars, (G.scene && G.scene.bars) || 0, 2.5, Math.max(dt, 1 / 60));
   FX.weaveX = damp(FX.weaveX, (R() - .5) * 1.6, 6, 1 / 60); FX.weaveY = damp(FX.weaveY, (R() - .5) * 1.2, 6, 1 / 60);
   if (!BOT || G.frame % 6 === 0) {
@@ -2341,9 +2448,11 @@ function frame(now) {
     if (FX.shake > .2) ctx.translate((R() - .5) * FX.shake, (R() - .5) * FX.shake);
     if (G.scene) G.scene.draw(ctx, G.time);
     ctx.restore();
-    postFX(ctx);
+    postFX(ctx, GL.on);
+    if (GL.on) GL.render();
   }
   updateHUD();
+  if (PROBE) { PROBE.n++; if (PROBE.n <= 0) { PROBE.js = PROBE.iv = 0; } else PROBE.js += performance.now() - pt0; PROBE.iv += rdt; if (PROBE.n % 120 === 0 && PROBE.n > 0) console.log('PERF ' + (GL.on ? 'gl' : '2d') + ' q' + Q.tier + ' js ' + (PROBE.js / PROBE.n).toFixed(2) + 'ms frame ' + (PROBE.iv / PROBE.n * 1000).toFixed(2) + 'ms'); }
   input.click = null; input.advance = false; input.pressed = {};
   if (BOT) setTimeout(() => frame(performance.now()), 16); else requestAnimationFrame(frame);
 }
@@ -2377,6 +2486,7 @@ async function shot(name) {
     neck: () => { showHUD(false); setScene({ draw(g, t) { g.fillStyle = '#5a6068'; g.fillRect(0, 0, W, H); [0, .3, .55, .8, 1].forEach((k, i) => drawGhost(g, 140 + i * 250, 690, .95, { t, tilt: k, shade: 0 })); } }); },
     tilt: () => { setScene(Inside); Inside.reset({ door: 1 }); Inside.force = 1; Inside.peek = 1; Object.assign(Inside.gh, { on: true, x: 640, tilt: .8, s: 1.4, base: 942 }); },
     reveal: () => { setScene(Inside); Inside.reset({ door: 1 }); Inside.force = 1; Inside.peek = 1; Object.assign(Inside.gh, { on: true, x: 600, tilt: 1, s: 1.9, base: 1090, reveal: 1, push: .4 }); },
+    scare: () => { S.reveal(); hooks.push(() => { FX.glitch = .85; }); },
     eyes: () => { setScene(Inside); Inside.reset({}); Inside.force = 1; Inside.peek = 1; Inside.eyes = 1; },
     pray: () => { setScene(Inside); Inside.reset({ heat: .9 }); Inside.banging = true; Inside.pray = 1; Inside.panic = .6; },
     flag: () => { setRole('senior', 'ลานเสาธง'); setScene(Flag); Flag.reset({}); },
@@ -2397,7 +2507,7 @@ async function shot(name) {
     card: () => { setScene(Black); $('card').classList.remove('hidden'); $('cKick').textContent = 'ขณะเดียวกัน'; $('cName').textContent = 'กิ๊ฟ'; $('cTag').textContent = ROLES.gift.tag; $('cLoc').textContent = 'ในตู้เสื้อผ้า'; $('cClock').textContent = '07:50'; $('cSub').textContent = 'ผ่านไปประมาณ 20 นาทีแล้ว'; $('card').style.setProperty('--acc', ROLES.gift.acc); }
   };
   (S[name] || S.room)();
-  if (QS.get('bench')) setTimeout(() => { const n = 60, t0 = performance.now(); for (let i = 0; i < n; i++) { G.frame++; ctx.setTransform(K, 0, 0, K, 0, 0); G.scene.draw(ctx, G.time); postFX(ctx); } ctx.getImageData(0, 0, 1, 1); document.body.dataset.ms = ((performance.now() - t0) / n).toFixed(2); console.log('BENCH ' + document.body.dataset.ms + ' canvas ' + cvs.width + 'x' + cvs.height); }, 1500);
+  if (QS.get('bench')) setTimeout(() => { const n = 60, t0 = performance.now(); for (let i = 0; i < n; i++) { G.frame++; ctx.setTransform(K, 0, 0, K, 0, 0); G.scene.draw(ctx, G.time); postFX(ctx, GL.on); if (GL.on) GL.render(); } if (GL.on) GL.r.gl.readPixels(0, 0, 1, 1, 6408, 5121, new Uint8Array(4)); else ctx.getImageData(0, 0, 1, 1); document.body.dataset.ms = ((performance.now() - t0) / n).toFixed(2); console.log('BENCH ' + (GL.on ? 'gl ' : '2d ') + document.body.dataset.ms + ' canvas ' + cvs.width + 'x' + cvs.height); }, 1500);
 }
 const SHOT = QS.get('shot');
 if (SHOT) shot(SHOT); else main();
