@@ -459,6 +459,12 @@ const AU = {
     this.nz({ dur: 1.3, vol: v * .55, type: 'highpass', f: 1400, bus: 'dry', verb: .6 });
     this.osc('sine', 62, { f2: 28, dur: 1.4, vol: v, a: .005, bus: 'dry' });
   },
+  crack(v = 1) {
+    const on = [.215, .345, .8, 1.085, 2.04][R() * 5 | 0];
+    if (this.has('bones')) this.play('bones', { offset: on, dur: .16, vol: 1.9 * v, bus: 'dry', verb: .12, rate: .82 + R() * .14 });
+    else { this.nz({ dur: .03, vol: .5 * v, type: 'highpass', f: 1600, bus: 'dry' }); }
+    this.osc('sine', 140, { f2: 55, dur: .09, vol: .35 * v, bus: 'dry' });
+  },
   neckCrack() {
     if (this.has('bones')) { this.play('bones', { vol: 1.6, bus: 'dry', verb: .15, rate: .9 }); return; } let t = 0; for (let i = 0; i < 9; i++) { t += .07 + R() * .2; this.nz({ t, dur: .025, vol: .45, type: 'highpass', f: 1600, bus: 'dry' }); this.osc('sine', 320, { t, f2: 110, dur: .05, vol: .12, bus: 'dry' }); } },
   gasp() { this.nz({ dur: .5, vol: .45, a: .05, type: 'bandpass', f: 1500, q: 1.2, bus: 'dry' }); this.nz({ dur: .4, vol: .2, a: .05, type: 'bandpass', f: 2700, q: 2, bus: 'dry' }); },
@@ -738,7 +744,7 @@ function drawGhost(g, x, base, s, o = {}) {
   g.beginPath(); g.moveTo(-30, -276); g.lineTo(30, -276); g.lineTo(44, -128);
   for (let i = 0; i <= 10; i++) g.lineTo(44 - i * 8.8, -122 + (i % 2 ? -7 : 3) + Math.sin(t * 2 + i) * 2);
   g.closePath(); g.fill();
-  g.save(); g.translate(0, -275); g.rotate(-tilt * .55);
+  g.save(); g.translate(0, -275); g.rotate(tilt * .05);
   const shirt = col([198, 194, 180], sh);
   g.fillStyle = shirt;
   g.beginPath(); g.moveTo(-34, 4); g.lineTo(-42, -118); g.quadraticCurveTo(-46, -150, -20, -154); g.quadraticCurveTo(0, -140, 20, -154); g.quadraticCurveTo(46, -150, 42, -118); g.lineTo(34, 4); g.closePath(); g.fill();
@@ -752,33 +758,55 @@ function drawGhost(g, x, base, s, o = {}) {
   g.beginPath(); g.moveTo(-42, -132); g.quadraticCurveTo(-52, -40, -48 + asw, 92); g.stroke();
   g.beginPath(); g.moveTo(42, -132); g.quadraticCurveTo(52, -40, 48 - asw, 92); g.stroke();
   g.lineWidth = 3; for (let i = -2; i <= 2; i++) { g.beginPath(); g.moveTo(-48 + asw, 90); g.lineTo(-48 + asw + i * 3, 116 + Math.abs(i) * -3); g.stroke(); g.beginPath(); g.moveTo(48 - asw, 90); g.lineTo(48 - asw + i * 3, 116 + Math.abs(i) * -3); g.stroke(); }
-  g.save(); g.translate(0, -150); g.rotate(-tilt * 1.05);
-  const nl = 22 + tilt * 34;
-  g.fillStyle = pale; g.fillRect(-8, -nl, 16, nl + 4);
-  g.translate(0, -nl);
-  g.beginPath(); g.ellipse(0, -38, 30, 38, 0, 0, 7); g.fill();
-  if (o.reveal > 0) {
-    g.save(); g.globalAlpha *= o.reveal; g.beginPath(); g.ellipse(0, -38, 29, 37, 0, 0, 7); g.clip();
-    g.drawImage(TEX.face, -40, -92, 80, 107); g.restore();
+  /* --- neck twist: shoulders stay square, the neck bends (not stretches), the head rolls around the top vertebra --- */
+  const twitch = tilt > .02 ? (Math.sin(t * 53) * .6 + Math.sin(t * 31.7) * .4) * .014 * Math.min(1, tilt * 2) : 0;
+  const A = tilt * 2.25 + twitch, bend = A * .42, nl = 30;
+  const N0y = -148, bx = -Math.sin(bend), by = -Math.cos(bend), px = -by, py = bx;
+  const N1x = bx * nl, N1y = N0y + by * nl;
+  const nw0 = 10, nw1 = 7.5 + tilt * 1.5;
+  g.fillStyle = pale;
+  g.beginPath();
+  g.moveTo(-nw0, N0y + 6); g.quadraticCurveTo(-nw0 + bx * nl * .4, N0y + by * nl * .55, N1x - px * nw1, N1y - py * nw1);
+  g.lineTo(N1x + px * nw1, N1y + py * nw1); g.quadraticCurveTo(nw0 + bx * nl * .4, N0y + by * nl * .55, nw0, N0y + 6);
+  g.closePath(); g.fill();
+  if (tilt > .05) {
+    const k = Math.min(1, tilt * 1.3), side = Math.sign(A) || 1;
+    g.save(); g.clip();
+    const ng = g.createLinearGradient(-nw0 * side, 0, nw0 * side, 0); ng.addColorStop(0, `rgba(30,22,26,${.55 * k})`); ng.addColorStop(.5, 'rgba(30,22,26,0)'); ng.addColorStop(1, `rgba(255,255,250,${.12 * k})`);
+    g.fillStyle = ng; g.fillRect(-20, N0y - 40, 40, 50);
+    g.strokeStyle = `rgba(20,14,16,${.55 * k})`; g.lineWidth = 1.3;
+    for (let i = 0; i < 4; i++) { const u = .25 + i * .18, cx = lerp(0, N1x, u) - px * nw0 * .55 * side, cy = lerp(N0y, N1y, u) - py * nw0 * .55 * side; g.beginPath(); g.arc(cx, cy, 4 + i, 0, Math.PI * .9); g.stroke(); }
+    g.strokeStyle = `rgba(230,236,226,${.35 * k})`; g.lineWidth = 2.2;
+    g.beginPath(); g.moveTo(nw0 * .5 * side, N0y + 4); g.quadraticCurveTo(px * 3 * side, N0y + by * nl * .5, N1x + px * nw1 * .55 * side, N1y + py * nw1 * .55 * side); g.stroke();
+    g.strokeStyle = `rgba(20,14,16,${.4 * k})`; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(nw0 * .5 * side + 2.5 * side, N0y + 4); g.quadraticCurveTo(px * 5 * side, N0y + by * nl * .5, N1x + px * nw1 * .85 * side, N1y + py * nw1 * .85 * side); g.stroke();
+    g.fillStyle = `rgba(70,40,58,${.3 * k})`; g.beginPath(); g.ellipse(N1x * .6 - px * 3, N0y + by * nl * .6, 5, 3, bend, 0, 7); g.fill();
+    g.restore();
   }
-  const th = tilt * 1.6;
-  const dwx = -Math.sin(th), dwy = Math.cos(th);
-  const hang = (sx, sy, len, k) => [sx * 1.18 + dwx * len * .9 + Math.sin(t * 1.3 + k) * 2.5, sy + lerp(1, dwy, .9) * len];
-  g.fillStyle = '#050505';
-  g.beginPath(); g.ellipse(0, -50, 34, 32, 0, Math.PI, 0); g.fill();
-  if (!(o.reveal > 0)) {
-    g.beginPath();
-    for (let i = 0; i <= 14; i++) { const u = i / 14, a = Math.PI + u * Math.PI; g.lineTo(Math.cos(a) * 35, -48 + Math.sin(a) * 34); }
-    for (let i = 14; i >= 0; i--) { const u = i / 14, sx = lerp(-35, 35, u); const [ex, ey] = hang(sx, -40, 118 + Math.sin(i * 1.7) * 14, i); g.lineTo(ex, ey); }
-    g.closePath(); g.fill();
+  g.save(); g.translate(N1x, N1y); g.rotate(-A);
+  g.fillStyle = pale;
+  g.beginPath(); g.ellipse(0, -40, 30, 40, 0, 0, 7); g.fill();
+  const faceA = Math.max(o.reveal || 0, clamp((tilt - .5) / .35));
+  if (faceA > 0 && TEX.face) {
+    g.save(); g.globalAlpha *= faceA; g.beginPath(); g.ellipse(0, -36, 28, 37, 0, 0, 7); g.clip();
+    g.drawImage(TEX.face, -40, -90, 80, 107); g.restore();
   }
-  g.strokeStyle = '#060606'; g.lineCap = 'round';
-  GH.st.forEach((h, k) => {
-    const sx = h.x * 32, sy = -76 + Math.abs(h.x) * 16;
-    const [ex, ey] = hang(sx, sy, 128 * h.l, h.ph);
-    g.lineWidth = h.w * .7;
-    g.beginPath(); g.moveTo(sx, sy); g.quadraticCurveTo(sx * 1.3, sy + 40, ex, ey); g.stroke();
-  });
+  /* hair: a skull cap with a curved hairline, then long strands that fall with (lagging) gravity */
+  const th = (o.hairTh ?? A) - tilt * .05, gx = -Math.sin(th), gy = Math.cos(th);
+  g.save(); g.beginPath(); g.ellipse(0, -42, 33, 41, 0, 0, 7); g.clip();
+  g.fillStyle = '#050505'; g.beginPath(); g.rect(-60, -120, 120, 160); g.ellipse(0, -24, 24, 31, 0, 0, 7); g.fill('evenodd');
+  g.restore();
+  g.strokeStyle = '#050505'; g.lineCap = 'round';
+  const N = 64;
+  for (let i = 0; i < N; i++) {
+    const u = i / (N - 1), an = Math.PI * (1.02 + u * .96), h = GH.st[i % GH.st.length];
+    const nx = Math.cos(an), ny = Math.sin(an), rx = nx * 32, ry = -42 + ny * 40;
+    const len = 104 * h.l + 26, sw = Math.sin(t * 1.3 + h.ph) * 2.5;
+    g.lineWidth = 2 + h.w * 1.3;
+    g.beginPath(); g.moveTo(rx, ry);
+    g.quadraticCurveTo(rx + nx * 15 + gx * 20, ry + ny * 15 + gy * 20, rx + nx * 4 + gx * len + sw * gy, ry + ny * 4 + gy * len - sw * gx);
+    g.stroke();
+  }
   g.restore(); g.restore(); g.restore();
 }
 function drawGiftCurled(g, cx, base, s, t, o = {}) {
@@ -1097,6 +1125,7 @@ const Inside = {
     this.peek = damp(this.peek, target, target > this.peek ? 2.1 : 5.5, dt);
     if (this.peek > .999) this.peek = 1;
     const gh = this.gh;
+    { const tg = gh.tilt * 2.25, v = gh.hv || 0, h = gh.hth || 0; gh.hv = v + ((tg - h) * 70 - v * 7) * dt; gh.hth = h + gh.hv * dt; }
     if (gh.pacing) {
       const p0 = gh.ph; gh.ph += dt * 4.2;
       gh.x += gh.dir * gh.speed * dt;
@@ -1128,7 +1157,7 @@ const Inside = {
       g.fillStyle = lg; g.beginPath(); g.moveTo(0, 0); g.lineTo(130 * d, 0); g.lineTo(600 * d, H); g.lineTo(0, H); g.fill(); g.restore();
     }
     if (gh.on) {
-      drawGhost(g, gh.x, gh.base, gh.s, { t, phase: gh.ph, tilt: gh.tilt, shade: .12, alpha: gh.alpha });
+      drawGhost(g, gh.x, gh.base, gh.s, { t, phase: gh.ph, tilt: gh.tilt, shade: .12, alpha: gh.alpha, hairTh: gh.hth });
     }
     lit(g, 'rgb(44,50,56)', lg => {
       lamp(lg, 805, 300, 300, '255,250,236', 1); lamp(lg, 805, 330, 720, '180,190,184', .5);
@@ -1140,14 +1169,18 @@ const Inside = {
         g.save(); g.globalAlpha = Math.min(1, gh.reveal * 1.4);
         g.fillStyle = '#030303'; g.fillRect(0, 0, W, H);
         const z = 1.6 + gh.push * .5, wob = Math.sin(t * 13) * .015 + Math.sin(t * 2.1) * .03;
-        g.translate(640 + Math.sin(t * 31) * 2, 360 + Math.cos(t * 27) * 2); g.rotate(-1.48 + wob); g.scale(z, z);
+        const ang = -2.25 + wob, cx = 640 + Math.sin(t * 31) * 2, cy = 330 + Math.cos(t * 27) * 2;
+        g.translate(cx, cy); g.rotate(ang); g.scale(z, z);
         g.drawImage(TEX.face, -180, -240);
         g.restore();
-        g.save(); g.globalAlpha = Math.min(1, gh.reveal * 1.4); g.fillStyle = '#040404';
-        const hx = 640 - 330 * (1.6 + gh.push * .5);
-        g.beginPath(); g.ellipse(hx, 360, 190, 330, 0, 0, 7); g.fill();
-        g.strokeStyle = '#040404'; g.lineCap = 'round';
-        GH.st.forEach((h, i) => { if (i % 2) return; const x0 = hx + 80 + h.x * 120, sw = Math.sin(t * 1.2 + h.ph) * 8; g.lineWidth = h.w * 2.4; g.beginPath(); g.moveTo(x0, 0); g.quadraticCurveTo(x0 + 30 + sw, 300, x0 + 10 + h.x * 50 + sw, H); g.stroke(); });
+        /* hair has fallen away under gravity: it hangs straight down from the scalp, which is now below-left of the face */
+        g.save(); g.globalAlpha = Math.min(1, gh.reveal * 1.4); g.fillStyle = '#040404'; g.strokeStyle = '#040404'; g.lineCap = 'round';
+        const hx = cx + 250 * z * Math.sin(ang), hy = cy + 250 * z * -Math.cos(ang);
+        g.beginPath(); g.ellipse(hx, hy, 230 * z, 170 * z, ang, 0, 7); g.fill();
+        GH.st.forEach((h, i) => {
+          const r0 = 200 * z, a0 = ang - Math.PI / 2 + h.x * 1.1, x0 = cx + Math.cos(a0) * r0, y0 = cy + Math.sin(a0) * r0, sw = Math.sin(t * 1.2 + h.ph) * 10;
+          g.lineWidth = h.w * 2.6; g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(x0 + sw, y0 + 160, x0 + sw * 1.5 + h.x * 20, H + 20); g.stroke();
+        });
         g.restore();
       }
     }
@@ -1805,8 +1838,20 @@ async function giftPart2() {
   await wait(covered ? 1 : .4);
   if (Inside.peek < .8) { prompt(holdTxt('มองต่อ...')); await until(() => Inside.peek > .85); prompt(null); }
   Inside.allow = true; Inside.force = 1;
-  AU.neckCrack(); AU.riser(covered ? 2.05 : 1.35);
-  await Promise.all([tween(gh, 'tilt', 1, covered ? 2 : 1.3, easeIO), tween(gh, 's', 1.9, 2, easeIO), tween(gh, 'x', 600, 2), tween(gh, 'base', 1090, 2)]);
+  /* the twist: dead still, then the head ratchets round in jerks, one crack per snap; hair swings and falls away */
+  await wait(covered ? .9 : .5);
+  const steps = [.08, .17, .3, .37, .52, .6, .74, .86, 1];
+  const holds = [.55, .3, .75, .22, .5, .28, .62, .3, .15].map(h => h * (covered ? 1 : .6));
+  const total = holds.reduce((a, b) => a + b, 0) + steps.length * .07 + .75;
+  AU.riser(Math.min(4.4, total));
+  for (let i = 0; i < steps.length; i++) {
+    AU.crack(.75 + i * .04); jolt(1.5 + i * .4);
+    tween(gh, 'tilt', steps[i], .07, k => 1 - (1 - k) * (1 - k) * (1 - k));
+    await wait(.07 + holds[i]);
+  }
+  await wait(.4);
+  AU.crack(1.1);
+  await Promise.all([tween(gh, 's', 1.9, .35, k => k * k), tween(gh, 'x', 600, .35, k => k * k), tween(gh, 'base', 1090, .35, k => k * k)]);
   gh.reveal = 1; AU.stinger(.8, 'sting1'); jolt(16, .6, '#d8d0c0');
   tlMark('gift', 'ใบหน้าเละครึ่งซีก แววตาขาวโพลน');
   thought('ใบหน้าเละไปครึ่งซีก แววตาขาวโพลน — มันไม่ใช่คน!', 3, 'scare');
@@ -2148,7 +2193,8 @@ async function shot(name) {
     room: () => { setRole('senior', 'ห้อง 304'); setScene(Room); Room.reset('prologue'); },
     inside0: () => { setRole('gift', 'ในตู้'); setScene(Inside); Inside.reset({ heat: .5 }); },
     inside1: () => { setRole('gift', 'ในตู้'); setScene(Inside); Inside.reset({ heat: .5, door: 1 }); Inside.force = 1; Inside.peek = 1; Object.assign(Inside.gh, { on: true, x: 560, pacing: true }); },
-    tilt: () => { setScene(Inside); Inside.reset({ door: 1 }); Inside.force = 1; Inside.peek = 1; Object.assign(Inside.gh, { on: true, x: 600, tilt: .85, s: 1.8, base: 1070 }); },
+    neck: () => { showHUD(false); setScene({ draw(g, t) { g.fillStyle = '#5a6068'; g.fillRect(0, 0, W, H); [0, .3, .55, .8, 1].forEach((k, i) => drawGhost(g, 140 + i * 250, 690, .95, { t, tilt: k, shade: 0 })); } }); },
+    tilt: () => { setScene(Inside); Inside.reset({ door: 1 }); Inside.force = 1; Inside.peek = 1; Object.assign(Inside.gh, { on: true, x: 640, tilt: .8, s: 1.4, base: 942 }); },
     reveal: () => { setScene(Inside); Inside.reset({ door: 1 }); Inside.force = 1; Inside.peek = 1; Object.assign(Inside.gh, { on: true, x: 600, tilt: 1, s: 1.9, base: 1090, reveal: 1, push: .4 }); },
     eyes: () => { setScene(Inside); Inside.reset({}); Inside.force = 1; Inside.peek = 1; Inside.eyes = 1; },
     pray: () => { setScene(Inside); Inside.reset({ heat: .9 }); Inside.banging = true; Inside.pray = 1; Inside.panic = .6; },
